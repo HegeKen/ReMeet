@@ -38,6 +38,10 @@ val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
  * 适用于页面上的分区卡片。
  *
  * 在 API < 33 或预览中没有 Backdrop 时，自动退化为不透明的 `surfaceContainer` 填充。
+ *
+ * 注意：`glassPanel` 自己已完成形状裁剪，**不要在它后面再接 `.clip(shape)`**。
+ * `GlassShape` 的连续圆角轮廓与 `Modifier.clip` 的普通圆角轮廓不同，二次裁剪会在
+ * 左上角等位置露出一块页面底色（白缺口）；This was the cause of the corner artifact.
  */
 @Composable
 fun Modifier.glassSurface(
