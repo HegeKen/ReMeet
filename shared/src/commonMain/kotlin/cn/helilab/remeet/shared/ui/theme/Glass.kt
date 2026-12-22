@@ -75,7 +75,6 @@ fun GlassPageBackground(modifier: Modifier = Modifier) {
     val scheme = MiuixTheme.colorScheme
     val primary = ReMeetColors.Primary
     val teal = Color(0xFF19B8A3)
-    val violet = Color(0xFF8B6BFF)
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(color = scheme.background)
         val minSide = size.minDimension
@@ -85,7 +84,7 @@ fun GlassPageBackground(modifier: Modifier = Modifier) {
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    primary.copy(alpha = if (dark) 0.34f else 0.22f),
+                    primary.copy(alpha = if (dark) 0.20f else 0.10f),
                     primary.copy(alpha = 0f),
                 ),
                 center = topRight,
@@ -100,7 +99,7 @@ fun GlassPageBackground(modifier: Modifier = Modifier) {
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    teal.copy(alpha = if (dark) 0.20f else 0.15f),
+                    teal.copy(alpha = if (dark) 0.10f else 0.06f),
                     teal.copy(alpha = 0f),
                 ),
                 center = bottomLeft,
@@ -110,21 +109,5 @@ fun GlassPageBackground(modifier: Modifier = Modifier) {
             center = bottomLeft,
         )
 
-        // 中上：淡紫光晕（宽屏时让两侧的玻璃有更多折射细节）
-        if (size.width > size.height) {
-            val topLeft = Offset(size.width * 0.30f, size.height * 0.10f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        violet.copy(alpha = if (dark) 0.18f else 0.11f),
-                        violet.copy(alpha = 0f),
-                    ),
-                    center = topLeft,
-                    radius = minSide * 0.66f,
-                ),
-                radius = minSide * 0.66f,
-                center = topLeft,
-            )
-        }
     }
 }

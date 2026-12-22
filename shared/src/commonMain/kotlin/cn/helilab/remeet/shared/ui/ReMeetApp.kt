@@ -13,6 +13,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 import cn.helilab.remeet.shared.domain.AppActions
 import cn.helilab.remeet.shared.domain.AppScreen
@@ -40,7 +43,6 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Mic
-import top.yukonga.miuix.kmp.icon.symbol.Recent
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.Store
 import top.yukonga.miuix.kmp.material.GlassShape
@@ -56,6 +58,30 @@ private val NAV_SCREENS = listOf(
     AppScreen.MODELS,
     AppScreen.SETTINGS,
 )
+
+/**
+ * 「历史」导航图标：描边时钟（Material History path, Apache-2.0）。
+ *
+ * 不用 `MiuixIcons.Symbol.Recent` —— 它的字形是**实心黑圆**，在未选中态很突兀，
+ * 与其他描边导航图标不一致。这里用 24dp 描边 path 自建 ImageVector，由导航组件统一着色。
+ */
+private val HistoryNavIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "History",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).addPath(
+        pathData = PathParser().parsePathString(
+            "M13,3c-4.97,0 -9,4.03 -9,9L1,12l3.89,3.89 0.07,0.14L9,12L6,12" +
+                "c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06" +
+                "l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9z" +
+                "M12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z",
+        ).toNodes(),
+        fill = SolidColor(Color.Black),
+    ).build()
+}
 
 /**
  * ReMeet 根 Composable。
@@ -120,6 +146,8 @@ fun ReMeetApp(
                                 onSelect = { actions.navigate(NAV_SCREENS[it]) },
                                 backdrop = backdrop,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                selectedColor = MiuixTheme.colorScheme.primary,
+                                unselectedColor = MiuixTheme.colorScheme.onSurfaceSecondary,
                             )
                         }
                     },
@@ -176,6 +204,8 @@ fun ReMeetApp(
                                     .padding(top = innerPadding.calculateTopPadding()),
                                 defaultWindowInsetsPadding = false,
                                 labelStyle = MiuixTheme.textStyles.body1,
+                                selectedColor = MiuixTheme.colorScheme.primary,
+                                unselectedColor = MiuixTheme.colorScheme.onSurfaceSecondary,
                             )
                         }
                     }
@@ -223,7 +253,7 @@ private fun AppScreen.subtitle(): String = when (this) {
 private fun rememberNavItems(): List<GlassNavigationItem> = remember {
     listOf(
         GlassNavigationItem(MiuixIcons.Symbol.Mic.toImageVector(SymbolWeights.Medium), label = "会议"),
-        GlassNavigationItem(MiuixIcons.Symbol.Recent.toImageVector(SymbolWeights.Medium), label = "历史"),
+        GlassNavigationItem(HistoryNavIcon, label = "历史"),
         GlassNavigationItem(MiuixIcons.Symbol.Store.toImageVector(SymbolWeights.Medium), label = "模型"),
         GlassNavigationItem(MiuixIcons.Symbol.Settings.toImageVector(SymbolWeights.Medium), label = "设置"),
     )
