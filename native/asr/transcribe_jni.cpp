@@ -100,7 +100,7 @@ jstring makeString(JNIEnv* env, const std::string& s) {
 extern "C" {
 
 JNIEXPORT jint JNICALL
-Java_com_remeet_shared_inference_TranscribeNative_nativeInit(JNIEnv* env, jobject) {
+Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeInit(JNIEnv* env, jobject) {
     std::call_once(g_init_once, []() {
         g_init_status = transcribe_init_backends_default();
         __android_log_print(ANDROID_LOG_INFO, kTag, "transcribe_init_backends_default = %s",
@@ -110,7 +110,7 @@ Java_com_remeet_shared_inference_TranscribeNative_nativeInit(JNIEnv* env, jobjec
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_remeet_shared_inference_TranscribeNative_nativeLoadModel(
+Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeLoadModel(
         JNIEnv* env, jobject, jstring jPath, jint threads, jint nCtx, jboolean useMmap) {
     if (!jPath) return -1L;
     const char* path = env->GetStringUTFChars(jPath, nullptr);
@@ -118,7 +118,7 @@ Java_com_remeet_shared_inference_TranscribeNative_nativeLoadModel(
     std::string pathCopy(path);
     env->ReleaseStringUTFChars(jPath, path);
 
-    Java_com_remeet_shared_inference_TranscribeNative_nativeInit(env, nullptr);
+    Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeInit(env, nullptr);
 
     transcribe_model_load_params lp;
     transcribe_model_load_params_init(&lp);
@@ -150,7 +150,7 @@ Java_com_remeet_shared_inference_TranscribeNative_nativeLoadModel(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_remeet_shared_inference_TranscribeNative_nativeTranscribe(
+Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeTranscribe(
         JNIEnv* env, jobject, jlong h, jshortArray jPcm, jint sampleRate) {
     if (h <= 0L || !jPcm) return makeString(env, errorJson("invalid handle or pcm"));
     if (sampleRate != 16000) {
@@ -190,7 +190,7 @@ Java_com_remeet_shared_inference_TranscribeNative_nativeTranscribe(
 }
 
 JNIEXPORT void JNICALL
-Java_com_remeet_shared_inference_TranscribeNative_nativeRelease(JNIEnv*, jobject, jlong h) {
+Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeRelease(JNIEnv*, jobject, jlong h) {
     if (h <= 0L) return;
     AsrHandle* handle = nullptr;
     {
@@ -204,7 +204,7 @@ Java_com_remeet_shared_inference_TranscribeNative_nativeRelease(JNIEnv*, jobject
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_remeet_shared_inference_TranscribeNative_nativeVersion(JNIEnv* env, jobject) {
+Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeVersion(JNIEnv* env, jobject) {
     const char* v = transcribe_version();
     return makeString(env, v ? v : "transcribe.cpp");
 }

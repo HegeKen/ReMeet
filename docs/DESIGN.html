@@ -312,13 +312,13 @@ figcaption b{color:var(--text);font-weight:650}
           <h1>离线会议转写与翻译 <span class="grad">设计总览</span></h1>
         </div>
       </div>
-      <p class="sub">本地 GGUF 模型驱动：<strong>Qwen3-ASR-1.7B</strong>（transcribe.cpp）负责会议语音转写，<strong>Hy-MT3-7B / 1.8B</strong>（llama.cpp）负责多语言翻译，全程离线、数据不出设备。手机端以确定性的「释放 ASR → 加载 MT → 批量翻译 → 恢复 ASR」切换协议换取内存安全；平板端双模型常驻换取低延迟。UI 采用 MIUIX 0.9.4（HyperOS 视觉）与自适应双栏布局。</p>
+      <p class="sub">本地 GGUF 模型驱动：<strong>Qwen3-ASR-1.7B</strong>（transcribe.cpp）负责会议语音转写，<strong>Hy-MT3-7B / 1.8B</strong>（llama.cpp）负责多语言翻译，全程离线、数据不出设备。手机端以确定性的「释放 ASR → 加载 MT → 批量翻译 → 恢复 ASR」切换协议换取内存安全；平板端双模型常驻换取低延迟。UI 采用 MIUIX 0.9.5-rc06（HyperOS 视觉）与自适应双栏布局。</p>
       <div class="kpills">
         <span class="kpill"><i></i>100% 离线</span>
         <span class="kpill"><i></i>Qwen3-ASR-1.7B</span>
         <span class="kpill k-violet"><i></i>Hy-MT3 7B · 1.8B</span>
-        <span class="kpill k-amber"><i></i>MIUIX 0.9.4</span>
-        <span class="kpill k-green"><i></i>Compose Multiplatform 1.12.1</span>
+        <span class="kpill k-amber"><i></i>MIUIX 0.9.5-rc06</span>
+        <span class="kpill k-green"><i></i>Compose Multiplatform 1.13.0</span>
         <span class="kpill"><i></i>Kotlin 2.4.20 · arm64-v8a</span>
       </div>
       <div class="stats">
@@ -373,7 +373,7 @@ figcaption b{color:var(--text);font-weight:650}
         <rect class="c-brand st-none" x="64" y="36" width="26" height="26" rx="8"/>
         <text x="77" y="54" class="fs12 b ib mid">UI</text>
         <text x="102" y="50" class="fs16 b">UI Layer</text>
-        <text x="180" y="50" class="fs12 t3">Compose Multiplatform 1.12.1 · MIUIX 0.9.4（HyperOS 视觉）· 仅 ui 包可引用 MIUIX</text>
+        <text x="180" y="50" class="fs12 t3">Compose Multiplatform 1.13.0 · MIUIX 0.9.5-rc06（HyperOS 视觉）· 仅 ui 包可引用 MIUIX</text>
         <rect class="c-soft st-line sw1" x="64" y="82" width="350" height="46" rx="13"/>
         <text x="239" y="110" class="fs125 mid t2">会议页 · Compact 单栏卡片 / Wide 40% : 60% 双栏</text>
         <rect class="c-soft st-line sw1" x="428" y="82" width="350" height="46" rx="13"/>

@@ -14,11 +14,15 @@ kotlin {
 }
 
 android {
-    namespace = "com.remeet.app"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    namespace = "cn.helilab.remeet.app"
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
-        applicationId = "com.remeet.app"
+        applicationId = "cn.helilab.remeet"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1

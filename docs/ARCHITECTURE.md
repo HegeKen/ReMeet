@@ -32,7 +32,7 @@
 | 翻译模型 | Hy-MT3-7B Q4_K_M（4.79 GiB）；Hy-MT3-1.8B（1.26 GiB 起） | 总内存 < 7 GB 默认 1.8B；≥ 7 GB 用 7B 切换；≥ 12 GB 且余量足可双常驻 |
 | 实时性（设计目标） | 30 s 块转写 ≤ 5–8 s；单句翻译 ≤ 3–6 s；切换 ≤ 3–5 s（4 线程 ARM 中端） | 翻译以句子 / 段落为单位批处理，不做逐词同传 |
 | ASR 能力 | transcribe.cpp 的 Qwen3-ASR 路径 `streaming: false` | 以 VAD 分块批处理替代流式解码 |
-| 交付平台 | Android 手机 / 平板，`arm64-v8a`，`minSdk 28`，`compileSdk 37` | 仅打包 arm64；7B 不在 32 位设备考虑 |
+| 交付平台 | Android 手机 / 平板，`arm64-v8a`，`minSdk 28`，`compileSdk 37.2` | 仅打包 arm64；7B 不在 32 位设备考虑 |
 
 ### 1.4 非目标
 
@@ -48,15 +48,15 @@
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ UI Layer · com.remeet.shared.ui（commonMain）                              │
-│ Compose Multiplatform 1.12.1 + MIUIX 0.9.4                                 │
+│ UI Layer · cn.helilab.remeet.shared.ui（commonMain）                              │
+│ Compose Multiplatform 1.13.0 + MIUIX 0.9.5-rc06                                 │
 │ ReMeetApp(state: AppUiState, actions: AppActions)                          │
 │ theme/ · adaptive/ · screens/ · components/                                │
 │ —— 只观察 StateFlow<AppUiState>，只调用 AppActions；唯一允许引用 MIUIX 的包│
 └───────────────────────────────┬────────────────────────────────────────────┘
                                 │ 单向：状态向下（StateFlow）/ 事件向上（AppActions）
 ┌───────────────────────────────▼────────────────────────────────────────────┐
-│ App 层 · com.remeet.shared.app                                             │
+│ App 层 · cn.helilab.remeet.shared.app                                             │
 │ AppController（实现 AppActions，聚合设置 / 会话 / 模型状态 / 就绪判定）    │
 │ AppViewModel（Android ViewModel 包装）                                     │
 └───────────────────────────────┬────────────────────────────────────────────┘
@@ -86,7 +86,7 @@
 依赖规则：
 
 1. `commonMain` **不 import 任何 Android 类型**；平台能力全部由 `PlatformServices` 在进程启动时注入（`AppGraph`）。
-2. 只有 `shared/src/commonMain/kotlin/com/remeet/shared/ui/**` 可以引用 `top.yukonga.miuix.kmp.*`；其余包（含 `app`、`session`）只出现 Compose Runtime 与 Flow 类型。
+2. 只有 `shared/src/commonMain/kotlin/cn/helilab/remeet/shared/ui/**` 可以引用 `top.yukonga.miuix.kmp.*`；其余包（含 `app`、`session`）只出现 Compose Runtime 与 Flow 类型。
 3. `MeetingOrchestrator` 的构造签名固定为 `(asrEngine, translationEngine, lifecycle, scope, clock)`，便于在 `commonTest` 中以假引擎驱动。
 4. 推导依赖（JNI `.so`）对上层完全隐藏：`.so` 缺失时 `NativeBindings` 对象安全降级，应用仍可启动并提示模型未就绪。
 
@@ -139,7 +139,7 @@ stop() → 保存 MeetingSession（segments 含译文）→ AndroidSessionStore�
 
 ## 3. 关键契约与接口
 
-所有接口位于 `shared/src/commonMain/kotlin/com/remeet/shared/`，实现位于 `shared/src/androidMain/...`。以下为与源码一致的签名摘要。
+所有接口位于 `shared/src/commonMain/kotlin/cn/helilab/remeet/shared/`，实现位于 `shared/src/androidMain/...`。以下为与源码一致的签名摘要。
 
 ### 3.1 推理引擎（`inference/Engines.kt`）
 
@@ -312,17 +312,29 @@ interface PlatformServices {
     val sessionStore: SessionStore          // loadAll / save / delete
     val settingsStore: SettingsStore        // load / save
     val deviceProfileProvider: DeviceProfileProvider   // suspend fun snapshot(): DeviceProfile
-    val audioRecordingStore: AudioRecordingStore        // 会议 PCM → WAV 落盘
+    val audioRecordingStore: AudioRecordingStore        // 会议 PCM → WAV 落盘 + 导入 PCM 写 WAV
     val fileExportService: FileExportService            // 导出 SRT/VTT/TXT/WAV + 系统分享
+    val documentExportService: DocumentExportService    // SAF ACTION_CREATE_DOCUMENT 另存为文档
+    val audioImportService: AudioImportService          // SAF ACTION_OPEN_DOCUMENT → 解码 PCM16
+    val audioPlaybackService: AudioPlaybackService      // 历史录音 MediaPlayer 回放
     val clock: () -> Long
     fun nativeLibraryInfo(): NativeLibraryInfo         // asr/mt available + 版本号
     fun log(tag: String, message: String)
 }
 ```
 
-`AppGraph`（`androidApp`）在 `ReMeetApplication.onCreate` 中幂等创建进程级单例：`AndroidModelStore`、`AndroidAudioCapture`、`AndroidSessionStore`、`AndroidSettingsStore`、`AndroidDeviceProfileProvider`、`AndroidWavRecordingStore`、`AndroidFileExportService`，组装为 `PlatformServices` 并构造 `AppController(scope, services, AndroidAsrEngine(), AndroidTranslationEngine(), AndroidCorrectionEngine())`，再由 `MainActivity` 包装为 `AppViewModel`。
+`AppGraph`（`androidApp`）在 `ReMeetApplication.onCreate` 中幂等创建进程级单例：`AndroidModelStore`、`AndroidAudioCapture`、`AndroidSessionStore`、`AndroidSettingsStore`、`AndroidDeviceProfileProvider`、`AndroidWavRecordingStore`、`AndroidFileExportService`、`AndroidDocumentExportService`、`AndroidAudioImportService`、`AndroidAudioPlaybackService`，组装为 `PlatformServices` 并构造 `AppController(scope, services, AndroidAsrEngine(), AndroidTranslationEngine(), AndroidCorrectionEngine())`，再由 `MainActivity` 包装为 `AppViewModel`。
 
 #### 会议记录订正与导出（扩展）
+
+- `AndroidDocumentExportService`：SAF 导出 —— `Intent.ACTION_CREATE_DOCUMENT` 打开系统「另存为」界面（`EXTRA_TITLE` + MIME），ActivityResult 返回 `content://` URI 后由 `ContentResolver.openOutputStream` 写入文本 / 复制 WAV；同一时刻只允许一个待处理请求。`MainActivity` 通过 `attachLauncher` 注入 `ActivityResultLauncher`，与 `AndroidFileExportService` 的分享路径并存。
+- `AndroidAudioImportService`：SAF 导入 —— `ACTION_OPEN_DOCUMENT` + `audio/*`，`MediaExtractor` 选音轨、`MediaCodec` 同步解码；支持 16-bit / float / 8-bit 输出，多声道下混 + 线性重采样到 16 kHz 单声道，返回 `PickedAudio(displayName, pcm, durationMs)`。
+- `AndroidAudioPlaybackService`：MediaPlayer 播放 `files/recordings/<sessionId>.wav`，`StateFlow<AudioPlaybackState>` 暴露 isPlaying / position / duration；150 ms 位置轮询，支持 pause / resume / seekTo / stop。
+- `AppController.importMeeting()` → `beginImport()`：用 `buildSessionLaunch` 复用就绪校验与模型规格；导入 PCM `saveImported` 写成 `<sessionId>.wav`，`orchestrator.start` 后按 25 秒音频窗口喂帧，每窗口后 `orchestrator.syncFrames()`（新增的 `Event.Sync` 背压屏障）等待 ASR 追平；完成后按正常 `stopMeeting()` 落盘并触发订正。`AppUiState.importing/importName/importDurationMs` 驱动会议页「导入转写中」进度。
+- `AppController.togglePlayback/seekPlayback/stopPlayback` 驱动历史页回放；`AppUiState.playback` 是 `AudioPlaybackService.state` 的镜像。点击时间码/拖动 Slider 会 seek，正在播放的 segment 高亮。
+- **Glass UI**：`ui/theme/Glass.kt` 提供 `LocalGlassBackdrop` / `Modifier.glassSurface` / `GlassPageBackground`；`ReMeetApp` 用 `rememberLayerBackdrop` 记录背景层，`GlassTopAppBar`、`GlassNavigationBar`、`GlassNavigationRail` 从同一 backdrop 采样。`GlassDialog`（确认 / 输入 / 导出选择）、`GlassTextField`、`GlassScrollableTabRow`、`GlassSegmentedTabRow`、`GlassIconButton` 替换对应旧组件；`SectionCard` / `EmptyStateCard` / `SegmentCard` 用 `glassPanel` 玻璃卡片。背景层不包含页面内容，避免自采样循环。
+
+#### 会议记录订正与导出（原有说明）
 
 - `inference/CorrectionEngine.kt`：`CorrectionEngine` 抽象；`AndroidCorrectionEngine` 复用 `LlamaNative`（`libremeet_mt.so`）加载 Qwen3.8-4B-Distill（qwen35 架构），会议结束后按需加载、独立句柄、串行执行（`AppController.correctionMutex`）。提示词要求逐行保留编号+时间轴，输出清洗去除 `<think>` 思维链；`export/CorrectionAlign.kt` 按编号/行序对齐回各 `TranscriptSegment.correctedText`，失败保留原文。
 - `model/ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M`：订正模型目录项，下载/校验/侧载复用现有 `ModelStore`；`MemoryPolicy.canRunCorrection` 判断内存是否足够。
@@ -788,7 +800,7 @@ stateDiagram-v2
 
 | 路径 | 行为 |
 |---|---|
-| 外部侧载目录 `getExternalFilesDir(null)/models`（`adb push` 到 `/sdcard/Android/data/com.remeet.app/files/models/`） | `refresh()` 按「文件名 + 字节数」识别为 `Installed`；`installedPath()` 在内部目录无匹配时返回该外部路径（`filesDir/models` 优先）。可随后 `verify` 重算指纹，或 `import` 复制进内部目录 |
+| 外部侧载目录 `getExternalFilesDir(null)/models`（`adb push` 到 `/sdcard/Android/data/cn.helilab.remeet/files/models/`） | `refresh()` 按「文件名 + 字节数」识别为 `Installed`；`installedPath()` 在内部目录无匹配时返回该外部路径（`filesDir/models` 优先）。可随后 `verify` 重算指纹，或 `import` 复制进内部目录 |
 | 应用内导入 `importFromPath(model, sourcePath)` | 源文件在内部/外部模型目录中 → 原地 SHA-256 校验；源文件在其它位置 → 复制为内部目录的 `.import.part` 临时文件 → 校验通过后改名为正式 `.gguf`；大小不符 / 校验失败 → 清理临时文件并 `Failed` |
 | 删除 `delete(model)` | 删除内部与外部目录中同名正式文件及 `.part`，状态回 `NotInstalled` |
 
@@ -805,8 +817,8 @@ stateDiagram-v2
 
 ### 10.1 版本与隔离
 
-- **版本锁定**：`gradle/libs.versions.toml` 中 `miuix = "0.9.4"`（精确版本，不自动追踪）；Compose Multiplatform `1.12.1`、Kotlin `2.4.20`、AGP `9.2.1`、`compose-adaptive 1.3.0`（仅作为 `WindowSizeClass` 数据源，不使用 Material 3 组件）。
-- **包级隔离**：仅 `com.remeet.shared.ui`（`ReMeetApp.kt`、`theme/`、`adaptive/`、`screens/`、`components/`）引用 `top.yukonga.miuix.kmp.*`；`domain / session / app / inference` 不出现 MIUIX 类型。MIUIX 升级或替换只影响 `ui` 包。
+- **版本锁定**：`gradle/libs.versions.toml` 中 `miuix = "0.9.5-rc06"`（精确版本，不自动追踪）；Compose Multiplatform `1.13.0`、Kotlin `2.4.20`、AGP `9.2.1`、`compose-adaptive 1.3.0`（仅作为 `WindowSizeClass` 数据源，不使用 Material 3 组件）。
+- **包级隔离**：仅 `cn.helilab.remeet.shared.ui`（`ReMeetApp.kt`、`theme/`、`adaptive/`、`screens/`、`components/`）引用 `top.yukonga.miuix.kmp.*`；`domain / session / app / inference` 不出现 MIUIX 类型。MIUIX 升级或替换只影响 `ui` 包。
 - **禁止混用**：同一界面树不混用 Material 3 与 `MiuixTheme`；不使用 `miuix-blur` / `miuix-glass`（GPU 负担），不引入 `miuix-window`（Desktop 专用）。
 - **主题**：`MiuixTheme(controller = ThemeController(colorSchemeMode = …, keyColor = Color(0xFF3482FF)))`；`ThemeMode.SYSTEM / LIGHT / DARK` 映射为 `ColorSchemeMode.System / Light / Dark`，由 `AppSettings.themeMode` 驱动，设置页可切换。
 
@@ -861,7 +873,7 @@ stateDiagram-v2
 
 1. 反复加载 / 卸载 ASR 与 MT 各 20 次，多次快照确认 native 内存回落（不凭单次 `availMem` 判断泄漏）；
 2. 切换窗口内持续讲话，恢复后核对无丢句（缓冲补转写）；
-3. `adb shell am send-trim-memory com.remeet.app RUNNING_MODERATE` / `RUNNING_CRITICAL` 验证释放与提示；
+3. `adb shell am send-trim-memory cn.helilab.remeet RUNNING_MODERATE` / `RUNNING_CRITICAL` 验证释放与提示；
 4. 中英混讲、长停顿、连续无停顿音频的切块边界质量与 WER；
 5. Expanded 双栏同步滚动、屏幕旋转后的状态保持；
 6. 4 GB 模拟 / 真机强制 1.8B 路径，确认不 OOM；
@@ -876,16 +888,16 @@ stateDiagram-v2
 | 模块 | 插件 / 形态 | 依赖要点 |
 |---|---|---|
 | `:shared` | `com.android.kotlin.multiplatform.library`（KMP：`commonMain` / `androidMain` / `commonTest`） | Compose Runtime / Foundation / UI、MIUIX（ui/pkg）、coroutines、serialization、lifecycle、`compose-adaptive`（仅窗口尺寸） |
-| `:androidApp` | `com.android.application`（AGP 9 内置 Kotlin，无 `kotlin-android` 插件） | `project(":shared")`、`activity-compose`、`core-ktx`、coroutines-android；`applicationId = "com.remeet.app"`，`versionName "1.0.0"` |
+| `:androidApp` | `com.android.application`（AGP 9 内置 Kotlin，无 `kotlin-android` 插件） | `project(":shared")`、`activity-compose`、`core-ktx`、coroutines-android；`applicationId = "cn.helilab.remeet"`，`versionName "1.0.0"` |
 
-工具链：JDK 21 / Kotlin 2.4.20 / AGP 9.2.1 / Compose Multiplatform 1.12.1 / compileSdk 37 / targetSdk 36 / minSdk 28；`ndk.abiFilters = ["arm64-v8a"]`。
+工具链：JDK 21 / Kotlin 2.4.20 / AGP 9.2.1 / Compose Multiplatform 1.13.0 / compileSdk 37.2 / targetSdk 36 / minSdk 28；`ndk.abiFilters = ["arm64-v8a"]`。
 
 ### 12.2 原生库与 JNI 边界
 
 | `.so` | 上游 | JNI 封装源码 | Kotlin 绑定对象 | 导出前缀 |
 |---|---|---|---|---|
-| `libremeet_mt.so` | llama.cpp（`third_party/README.md`：预编译静态库 `llama.cpp-prebuilt/arm64-v8a/lib/libllama.a`、`libggml*.a`） | `native/mt/llama_jni.cpp` | `LlamaNative` | `Java_com_remeet_shared_inference_LlamaNative_native*` |
-| `libremeet_asr.so` | transcribe.cpp（源码快照 `third_party/transcribe.cpp/`，NDK 27.1 交叉编译） | `native/asr/transcribe_jni.cpp` | `TranscribeNative` | `Java_com_remeet_shared_inference_TranscribeNative_native*` |
+| `libremeet_mt.so` | llama.cpp（`third_party/README.md`：预编译静态库 `llama.cpp-prebuilt/arm64-v8a/lib/libllama.a`、`libggml*.a`） | `native/mt/llama_jni.cpp` | `LlamaNative` | `Java_cn_helilab_remeet_shared_inference_LlamaNative_native*` |
+| `libremeet_asr.so` | transcribe.cpp（源码快照 `third_party/transcribe.cpp/`，NDK 27.1 交叉编译） | `native/asr/transcribe_jni.cpp` | `TranscribeNative` | `Java_cn_helilab_remeet_shared_inference_TranscribeNative_native*` |
 
 绑定约定（`NativeBindings.kt`）：
 
@@ -928,7 +940,7 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 
 ## 13. 与 Development.md 的映射表
 
-| `Development.md` 章节 | 主要实现文件（`shared/src/...` 省略前缀 `kotlin/com/remeet/shared/`） | 补充说明 |
+| `Development.md` 章节 | 主要实现文件（`shared/src/...` 省略前缀 `kotlin/cn/helilab/remeet/shared/`） | 补充说明 |
 |---|---|---|
 | §1 项目概述 / 目标 / 约束 | `domain/Models.kt`、`domain/AppContract.kt`、`README.md` | 领域模型与目标语言列表（`SupportedLanguages`，14 种目标） |
 | §2 模型选型与量化 | `model/ModelStoreContract.kt`（`ModelCatalog`）、`domain/DeviceProfile.kt`（推荐逻辑） | 7 个条目：ASR ×4、MT ×3；体积 / SHA-256 / 内存建议 |
@@ -947,7 +959,7 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 | §6.3 平板端 | `domain/DeviceProfile.kt`、`session/MeetingOrchestrator.kt` | 常驻模式不进入翻译窗口 |
 | §7 UI 布局（7.1–7.3） | `ui/ReMeetApp.kt`、`ui/adaptive/`、`ui/screens/`、`ui/components/` | Compact / Medium / Expanded 断点，40/60 双栏，同步滚动 |
 | §7.4 关键 UX 状态 | `domain/Models.kt`（`SessionPhase`、`MemoryPressureLevel`）、`domain/AppContract.kt`（`MeetingUiState`、`ModelReadiness`）、`androidApp/.../MainActivity.kt`（`onTrimMemory`） | 见本文 §4.4 / §10.4 |
-| §7.5–7.10 MIUIX 选型与约束 | `ui/**`、`gradle/libs.versions.toml`（`miuix = "0.9.4"`）、`ui/theme/` | 版本锁定 + 包隔离 + 主题跟随系统 |
+| §7.5–7.10 MIUIX 选型与约束 | `ui/**`、`gradle/libs.versions.toml`（`miuix = "0.9.5-rc06"`）、`ui/theme/` | 版本锁定 + 包隔离 + 主题跟随系统 + Glass 组件 |
 | §8 模型分发与管理 | `model/ModelStoreContract.kt`、`androidMain/.../model/AndroidModelStore.kt`、`ui/screens/`（模型管理页） | 镜像优先、Range 续传、SHA-256、侧载与导入 |
 | §9 性能与内存预算 | `domain/DeviceProfile.kt`（`APP_BASELINE_MB`、`SEVEN_B_TOTAL_RAM_MB` 等常量） | 预算表见本文 §8 |
 | §10 测试与验证要点 | `shared/src/commonTest/**`、本文 §11 | 主机单测 + 真机清单 |

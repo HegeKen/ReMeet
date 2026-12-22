@@ -1,0 +1,168 @@
+package cn.helilab.remeet.shared.platform
+
+import cn.helilab.remeet.shared.audio.AudioCapture
+import cn.helilab.remeet.shared.domain.AppSettings
+import cn.helilab.remeet.shared.domain.DeviceProfile
+import cn.helilab.remeet.shared.domain.MeetingSession
+import cn.helilab.remeet.shared.model.ModelStore
+
+/** 会议历史持久化。 */
+interface SessionStore {
+    suspend fun loadAll(): List<MeetingSession>
+    suspend fun save(session: MeetingSession)
+    suspend fun delete(sessionId: String)
+}
+
+/** 设置持久化（JSON）。 */
+interface SettingsStore {
+    fun load(): AppSettings
+    fun save(settings: AppSettings)
+}
+
+/** 设备档位快照。 */
+interface DeviceProfileProvider {
+    suspend fun snapshot(): DeviceProfile
+}
+
+/**
+ * 会议录音落盘：会议期间接收 16 kHz / mono / PCM16 帧，结束时生成标准 WAV 文件。
+ *
+ * 实现应把文件写到应用私有目录（录音属于隐私数据，不直接进公共相册），
+ * 导出时再由 [FileExportService] 拷贝到可分享目录。
+ */
+interface AudioRecordingStore {
+    /** 开始一场录音，返回是否成功创建文件。 */
+    fun start(sessionId: String): Boolean
+
+    /** 追加一帧 PCM16 采样（采集线程调用，实现需线程安全且低开销）。 */
+    fun appendPcm(pcm: ShortArray)
+
+    /** 结束并回填 WAV 头，返回文件绝对路径；无数据返回 null。 */
+    fun finish(): String?
+
+    /** 丢弃当前录音（采集失败 / 会话回滚）。 */
+    fun discard()
+
+    /** 已结束会议的历史录音路径（按会话 id 查找）。 */
+    fun path(sessionId: String): String?
+
+    /**
+     * 把导入的整段录音（16 kHz / 单声道 / PCM16）直接写成 `<sessionId>.wav`，
+     * 使其与会议期间落盘的录音一样可被历史页回放 / 导出。
+     */
+    fun saveImported(sessionId: String, pcm: ShortArray): String?
+}
+
+/** 导出文件到应用外部私有目录，并可发起系统分享。 */
+interface FileExportService {
+    /** 以 UTF-8 写入文本文件，返回绝对路径；失败返回 null。 */
+    fun writeText(name: String, content: String): String?
+
+    /** 把已有文件复制到导出目录，返回绝对路径；失败返回 null。 */
+    fun copyFile(sourcePath: String, targetName: String): String?
+
+    /** 发起系统分享（ACTION_SEND），返回是否已成功发出 Intent。 */
+    fun share(path: String, mimeType: String): Boolean
+
+    /** 导出目录绝对路径（供 UI 提示用户）。 */
+    fun exportsDir(): String
+}
+
+/**
+ * 通过系统文档 UI（Android Storage Access Framework）导出文件。
+ *
+ * 与 [FileExportService.share] 并存：分享路径保留，同时提供「另存为文档」路径。
+ * Android 端用 `ACTION_CREATE_DOCUMENT` 让用户选择保存位置，再用 ContentResolver 写入。
+ */
+interface DocumentExportService {
+    /**
+     * 弹出系统“另存为”文档选择器并写入 UTF-8 文本。
+     * @return 是否成功发起选择器（最终写入结果通过 [onResult] 回调：true 成功）。
+     */
+    fun saveText(
+        suggestedName: String,
+        mimeType: String,
+        content: String,
+        onResult: (Boolean) -> Unit = {},
+    ): Boolean
+
+    /**
+     * 弹出系统“另存为”文档选择器并复制已有文件（会议录音 WAV）。
+     * @return 是否成功发起选择器。
+     */
+    fun saveFile(
+        suggestedName: String,
+        mimeType: String,
+        sourcePath: String,
+        onResult: (Boolean) -> Unit = {},
+    ): Boolean
+}
+
+/** 用户从系统文档选择器选中的一段录音（已解码为 16 kHz / 单声道 / PCM16）。 */
+class PickedAudio(
+    val displayName: String,
+    val pcm: ShortArray,
+    val durationMs: Long,
+)
+
+/**
+ * 会议录音导入：通过系统文档选择器（`ACTION_OPEN_DOCUMENT`）挑选音频，
+ * 解码 / 重采样为 16 kHz 单声道 PCM16 后交给会议编排器做本地语音转文字。
+ */
+interface AudioImportService {
+    /**
+     * 弹出系统音频选择器；选择并解码完成后回调（取消 / 失败回调 null）。
+     * @return 是否成功发起选择器。
+     */
+    fun pickAudio(onPicked: (PickedAudio?) -> Unit): Boolean
+}
+
+/** 应用内回放的状态（供历史页的播放控制条消费）。 */
+data class AudioPlaybackState(
+    val sessionId: String? = null,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val error: String? = null,
+)
+
+/** 应用内会议录音回放（历史页）。 */
+interface AudioPlaybackService {
+    val state: kotlinx.coroutines.flow.StateFlow<AudioPlaybackState>
+
+    /** 从 0 开始播放指定会话的录音。 */
+    fun play(sessionId: String, path: String, durationHintMs: Long)
+    fun pause()
+    fun resume()
+    fun seekTo(positionMs: Long)
+    fun stop()
+    fun release()
+}
+
+/** 原生推理库可用性信息（供 UI 与自检展示）。 */
+data class NativeLibraryInfo(
+    val asrAvailable: Boolean,
+    val mtAvailable: Boolean,
+    val asrVersion: String,
+    val mtVersion: String,
+)
+
+/** Android 平台向 shared 注入的全部依赖。 */
+interface PlatformServices {
+    val modelStore: ModelStore
+    val audioCapture: AudioCapture
+    val sessionStore: SessionStore
+    val settingsStore: SettingsStore
+    val deviceProfileProvider: DeviceProfileProvider
+    val audioRecordingStore: AudioRecordingStore
+    val fileExportService: FileExportService
+    /** SAF「另存为文档」出口（保留原分享路径 [fileExportService]）。 */
+    val documentExportService: DocumentExportService
+    /** 会议录音导入（系统文件选择器 → 解码 → 转写）。 */
+    val audioImportService: AudioImportService
+    /** 历史会议录音的应用内回放。 */
+    val audioPlaybackService: AudioPlaybackService
+    val clock: () -> Long
+    fun nativeLibraryInfo(): NativeLibraryInfo
+    fun log(tag: String, message: String)
+}

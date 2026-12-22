@@ -1,8 +1,8 @@
 // ReMeet native translation bridge: llama.cpp (JNI)
-// Kotlin counterpart: shared/src/androidMain/kotlin/com/remeet/shared/inference/NativeBindings.kt
+// Kotlin counterpart: shared/src/androidMain/kotlin/cn/helilab/remeet/shared/inference/NativeBindings.kt
 //
 // JNI naming: object LlamaNative { private external fun nativeXxx(...) } ->
-//   Java_com_remeet_shared_inference_LlamaNative_nativeXxx(JNIEnv*, jobject, ...)
+//   Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeXxx(JNIEnv*, jobject, ...)
 //
 // The linked llama.cpp static libraries were built for aarch64-linux-android
 // (see third_party/llama.cpp-prebuilt/arm64-v8a/). API version: llama.cpp 0.6.0-dev
@@ -244,7 +244,7 @@ jlong handle_to_jlong(MtHandle * h) {
 extern "C" {
 
 JNIEXPORT jint JNICALL
-Java_com_remeet_shared_inference_LlamaNative_nativeInit(JNIEnv * /*env*/, jobject /*thiz*/) {
+Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeInit(JNIEnv * /*env*/, jobject /*thiz*/) {
     try {
         std::lock_guard<std::mutex> lock(g_backend_mutex);
         ensure_backend_initialized_locked();
@@ -259,7 +259,7 @@ Java_com_remeet_shared_inference_LlamaNative_nativeInit(JNIEnv * /*env*/, jobjec
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_remeet_shared_inference_LlamaNative_nativeLoadModel(
+Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeLoadModel(
         JNIEnv * env, jobject /*thiz*/, jstring jpath, jint jthreads, jint jnctx,
         jboolean juse_mmap, jboolean jflash_attn) {
     try {
@@ -346,7 +346,7 @@ Java_com_remeet_shared_inference_LlamaNative_nativeLoadModel(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_remeet_shared_inference_LlamaNative_nativeGenerate(
+Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeGenerate(
         JNIEnv * env, jobject /*thiz*/, jlong jhandle, jstring jprompt, jint jmax_tokens) {
     clear_error();
     try {
@@ -500,7 +500,7 @@ Java_com_remeet_shared_inference_LlamaNative_nativeGenerate(
 }
 
 JNIEXPORT void JNICALL
-Java_com_remeet_shared_inference_LlamaNative_nativeRelease(JNIEnv * /*env*/, jobject /*thiz*/,
+Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeRelease(JNIEnv * /*env*/, jobject /*thiz*/,
                                                            jlong jhandle) {
     try {
         if (jhandle <= 0) return;
@@ -527,7 +527,7 @@ Java_com_remeet_shared_inference_LlamaNative_nativeRelease(JNIEnv * /*env*/, job
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_remeet_shared_inference_LlamaNative_nativeLastError(JNIEnv * env, jobject /*thiz*/) {
+Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeLastError(JNIEnv * env, jobject /*thiz*/) {
     try {
         return utf8_to_jstring(env, get_last_error());
     } catch (...) {
@@ -536,7 +536,7 @@ Java_com_remeet_shared_inference_LlamaNative_nativeLastError(JNIEnv * env, jobje
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_remeet_shared_inference_LlamaNative_nativeVersion(JNIEnv * env, jobject /*thiz*/) {
+Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeVersion(JNIEnv * env, jobject /*thiz*/) {
     try {
         const char * v = llama_version();
         std::string out = "llama.cpp ";

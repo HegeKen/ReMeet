@@ -1,0 +1,946 @@
+package cn.helilab.remeet.shared.app
+
+import cn.helilab.remeet.shared.domain.AppActions
+import cn.helilab.remeet.shared.domain.AppScreen
+import cn.helilab.remeet.shared.domain.AppSettings
+import cn.helilab.remeet.shared.domain.AppUiState
+import cn.helilab.remeet.shared.domain.AudioInputPreference
+import cn.helilab.remeet.shared.domain.CorrectionState
+import cn.helilab.remeet.shared.domain.DeviceProfile
+import cn.helilab.remeet.shared.domain.EngineMode
+import cn.helilab.remeet.shared.domain.MeetingSession
+import cn.helilab.remeet.shared.domain.MemoryPolicy
+import cn.helilab.remeet.shared.domain.MemoryPressureLevel
+import cn.helilab.remeet.shared.domain.ModelReadiness
+import cn.helilab.remeet.shared.domain.SessionPhase
+import cn.helilab.remeet.shared.domain.SessionStatus
+import cn.helilab.remeet.shared.domain.ThemeMode
+import cn.helilab.remeet.shared.domain.ThreadMode
+import cn.helilab.remeet.shared.domain.TranslationModelPreference
+import cn.helilab.remeet.shared.export.CorrectionAlign
+import cn.helilab.remeet.shared.export.TranscriptExport
+import cn.helilab.remeet.shared.inference.AsrEngine
+import cn.helilab.remeet.shared.inference.CorrectionEngine
+import cn.helilab.remeet.shared.inference.ModelSpec
+import cn.helilab.remeet.shared.inference.TranslationEngine
+import cn.helilab.remeet.shared.model.ModelCatalog
+import cn.helilab.remeet.shared.model.ModelDescriptor
+import cn.helilab.remeet.shared.model.ModelInstallState
+import cn.helilab.remeet.shared.model.ModelStore
+import cn.helilab.remeet.shared.platform.PickedAudio
+import cn.helilab.remeet.shared.platform.PlatformServices
+import cn.helilab.remeet.shared.session.MeetingOrchestrator
+import cn.helilab.remeet.shared.session.ModelLifecycleManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.random.Random
+
+/**
+ * 应用顶层控制器：把平台服务、模型仓库、会话编排器与设置/历史粘合为
+ * [AppUiState] 单一状态源，实现 [AppActions] 供 UI 调用。
+ *
+ * 生命周期：由 Android 应用壳的 `AppGraph` 以进程级单例创建；
+ * [initialize] 幂等，可重复调用。
+ */
+class AppController(
+    private val scope: CoroutineScope,
+    private val services: PlatformServices,
+    private val asrEngine: AsrEngine,
+    private val translationEngine: TranslationEngine,
+    private val correctionEngine: CorrectionEngine,
+) : AppActions {
+
+    private val modelStore: ModelStore get() = services.modelStore
+
+    private val _state = MutableStateFlow(AppUiState())
+    val state: StateFlow<AppUiState> = _state.asStateFlow()
+
+    private var initialized = false
+    private var settings: AppSettings = AppSettings()
+    private var profile: DeviceProfile = DeviceProfile(totalRamMb = 0, availRamMb = 0)
+    private var activeSessionId: String? = null
+
+    /** 订正串行化：同一时刻只允许一场订正，避免并发加载 4B 模型。 */
+    private val correctionMutex = Mutex()
+
+    private val lifecycleManager: ModelLifecycleManager = ModelLifecycleManager(
+        asrEngine = asrEngine,
+        translationEngine = translationEngine,
+        canCoReside = { _state.value.readiness.canCoReside },
+    )
+
+    private val orchestrator: MeetingOrchestrator = MeetingOrchestrator(
+        asrEngine = asrEngine,
+        translationEngine = translationEngine,
+        lifecycle = lifecycleManager,
+        scope = scope,
+        clock = services.clock,
+    )
+
+    // ---------------------------------------------------------------------
+    // 初始化
+    // ---------------------------------------------------------------------
+
+    fun initialize() {
+        if (initialized) return
+        initialized = true
+        scope.launch {
+            val loadedSettings = runCatching { services.settingsStore.load() }.getOrDefault(AppSettings())
+            settings = loadedSettings
+            val loadedProfile = runCatching { services.deviceProfileProvider.snapshot() }
+                .getOrDefault(DeviceProfile(totalRamMb = 0, availRamMb = 0))
+            profile = loadedProfile
+            val nativeInfo = runCatching { services.nativeLibraryInfo() }
+                .getOrElse {
+                    cn.helilab.remeet.shared.platform.NativeLibraryInfo(
+                        asrAvailable = false,
+                        mtAvailable = false,
+                        asrVersion = "",
+                        mtVersion = "",
+                    )
+                }
+            val sessions = runCatching { services.sessionStore.loadAll() }
+                .getOrDefault(emptyList())
+                .sortedByDescending { it.startedAtMs }
+            runCatching { modelStore.refresh() }
+
+            _state.update {
+                it.copy(
+                    settings = loadedSettings,
+                    deviceProfile = loadedProfile,
+                    nativeInfo = nativeInfo,
+                    sessions = sessions,
+                    initializing = false,
+                    meeting = it.meeting.copy(
+                        translationTarget = loadedSettings.targetLanguage,
+                        translationEnabled = loadedSettings.translationEnabled,
+                    ),
+                )
+            }
+            recomputeReadiness()
+
+            // 订阅所有模型安装状态
+            ModelCatalog.all.forEach { descriptor ->
+                scope.launch {
+                    modelStore.observeState(descriptor.id).collect { install ->
+                        _state.update { s -> s.copy(models = s.models + (descriptor.id to install)) }
+                        if (install is ModelInstallState.Installed ||
+                            install is ModelInstallState.NotInstalled ||
+                            install is ModelInstallState.Failed
+                        ) {
+                            recomputeReadiness()
+                        }
+                    }
+                }
+            }
+
+            // 订阅会话编排器状态
+            scope.launch {
+                orchestrator.state.collect { meeting ->
+                    _state.update { it.copy(meeting = meeting) }
+                }
+            }
+
+            // 订阅历史回放状态（MediaPlayer 在 Android 平台实现）
+            scope.launch {
+                services.audioPlaybackService.state.collect { playback ->
+                    _state.update { it.copy(playback = playback) }
+                }
+            }
+        }
+    }
+
+    /** 返回前台时刷新设备档位与模型状态（静默）。 */
+    fun onResume() {
+        // 文件选择器（导入 / 导出）会短暂把应用切到后台，系统可能下发 onTrimMemory 背景级压力。
+        // 回到前台后清除这一瞬态警告，避免「内存紧张 / 已暂停翻译」横幅一直滞留。
+        if (_state.value.memoryPressure != MemoryPressureLevel.NONE) {
+            onMemoryPressure(MemoryPressureLevel.NONE)
+        }
+        scope.launch {
+            profile = runCatching { services.deviceProfileProvider.snapshot() }.getOrDefault(profile)
+            runCatching { modelStore.refresh() }
+            _state.update { it.copy(deviceProfile = profile) }
+            recomputeReadiness()
+        }
+    }
+
+    /** Android `onTrimMemory` 映射后的内存压力转发。 */
+    fun onMemoryPressure(level: MemoryPressureLevel) {
+        _state.update { it.copy(memoryPressure = level) }
+        scope.launch {
+            runCatching { orchestrator.onMemoryPressure(level) }
+        }
+    }
+
+    /** 释放一切资源（进程退出或测试清理时调用）。 */
+    fun dispose() {
+        scope.launch {
+            runCatching { orchestrator.releaseAll() }
+            runCatching { services.audioCapture.stop() }
+        }
+    }
+
+    private fun recomputeReadiness() {
+        val s = _state.value
+        val asr = MemoryPolicy.recommendedAsrModel(profile, settings.asrQuantization)
+        val mt = MemoryPolicy.recommendedTranslationModel(profile, settings.translationPreference)
+        val asrInstalled = modelStore.installedPath(asr) != null
+        val mtInstalled = modelStore.installedPath(mt) != null
+        val correction = ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M
+        val correctionInstalled = modelStore.installedPath(correction) != null
+        val canCoReside = MemoryPolicy.canCoReside(profile, mt)
+        val engineMode = when {
+            !mtInstalled -> EngineMode.ASR_ONLY
+            canCoReside -> EngineMode.CO_RESIDENT
+            else -> EngineMode.SWITCHING
+        }
+        val readiness = ModelReadiness(
+            asr = asr,
+            translation = mt,
+            asrInstalled = asrInstalled,
+            translationInstalled = mtInstalled,
+            canCoReside = canCoReside,
+            engineMode = engineMode,
+            readyForMeeting = asrInstalled && s.nativeInfo.asrAvailable,
+            translationReady = mtInstalled && s.nativeInfo.mtAvailable,
+            correction = correction,
+            correctionInstalled = correctionInstalled,
+            correctionReady = correctionInstalled && s.nativeInfo.mtAvailable &&
+                MemoryPolicy.canRunCorrection(profile, correction),
+        )
+        _state.update { it.copy(readiness = readiness) }
+    }
+
+    private fun persistSettings(newSettings: AppSettings) {
+        settings = newSettings
+        runCatching { services.settingsStore.save(newSettings) }
+        _state.update { it.copy(settings = newSettings) }
+    }
+
+    private fun showToast(message: String) {
+        _state.update { it.copy(toast = message) }
+    }
+
+    private fun reloadSessions() {
+        scope.launch {
+            val sessions = runCatching { services.sessionStore.loadAll() }
+                .getOrDefault(emptyList())
+                .sortedByDescending { it.startedAtMs }
+            _state.update { it.copy(sessions = sessions) }
+        }
+    }
+
+    private fun isSessionActive(phase: SessionPhase): Boolean = when (phase) {
+        SessionPhase.LOADING_ASR,
+        SessionPhase.LISTENING,
+        SessionPhase.TRANSCRIBING,
+        SessionPhase.TRANSLATION_WINDOW,
+        SessionPhase.RECOVERING_ASR,
+        SessionPhase.PAUSED,
+        -> true
+        else -> false
+    }
+
+    // ---------------------------------------------------------------------
+    // 导航
+    // ---------------------------------------------------------------------
+
+    override fun navigate(screen: AppScreen) {
+        _state.update { it.copy(screen = screen) }
+    }
+
+    override fun openSession(sessionId: String) {
+        _state.update { it.copy(selectedSessionId = sessionId) }
+    }
+
+    override fun closeSessionDetail() {
+        _state.update { it.copy(selectedSessionId = null) }
+    }
+
+    // ---------------------------------------------------------------------
+    // 会议控制
+    // ---------------------------------------------------------------------
+
+    override fun startMeeting(title: String?) {
+        val launch = buildSessionLaunch(title) ?: return
+        val session = launch.session
+        // 开始录音前停掉历史回放，避免音频焦点冲突。
+        runCatching { services.audioPlaybackService.stop() }
+        activeSessionId = session.id
+        orchestrator.start(session, launch.asrSpec, launch.mtSpec, settings)
+        // 录音落盘：与转写共用同一帧回调，两份消费者互不阻塞。
+        val recordingStarted = if (settings.keepAudioRecording) {
+            runCatching { services.audioRecordingStore.start(session.id) }.getOrDefault(false)
+        } else {
+            false
+        }
+        val started = runCatching {
+            services.audioCapture.start(settings.audioInput) { frame ->
+                if (recordingStarted) services.audioRecordingStore.appendPcm(frame)
+                orchestrator.onAudioFrame(frame)
+            }
+        }.getOrDefault(false)
+        if (!started) {
+            // 采集失败：回滚会话，提示用户
+            if (recordingStarted) runCatching { services.audioRecordingStore.discard() }
+            scope.launch {
+                runCatching { orchestrator.stop() }
+                services.sessionStore.delete(session.id)
+            }
+            activeSessionId = null
+            showToast("无法开始录音：请检查麦克风权限或音频输入源")
+        }
+    }
+
+    /**
+     * 通过系统文档选择器导入一段会议录音：解码 → 16 kHz 单声道 PCM → 写入 `<sessionId>.wav`
+     * → 用与实时会议完全相同的 VAD / ASR / 翻译链路转写 → 生成一条新的会议记录。
+     */
+    override fun importMeeting() {
+        val s = _state.value
+        if (s.importing || isSessionActive(s.meeting.phase)) {
+            showToast("请先结束当前会议")
+            return
+        }
+        // 回调：取消 / 无法解码 → null；成功 → 已重采样为 16 kHz 单声道 PCM。
+        services.audioImportService.pickAudio { picked ->
+            if (picked == null) {
+                showToast("未导入音频（已取消或无法解码）")
+            } else {
+                beginImport(picked)
+            }
+        }
+    }
+
+    private fun beginImport(picked: PickedAudio) {
+        if (picked.pcm.isEmpty()) {
+            showToast("音频为空，无法导入")
+            return
+        }
+        val baseName = picked.displayName.substringBeforeLast('.').trim()
+        val launch = buildSessionLaunch(baseName.ifEmpty { "导入的会议" }) ?: return
+        val session = launch.session
+
+        runCatching { services.audioPlaybackService.stop() }
+        // 导入的录音同样落盘为 <sessionId>.wav：历史页可在 App 内回放 / 导出。
+        runCatching { services.audioRecordingStore.saveImported(session.id, picked.pcm) }
+
+        activeSessionId = session.id
+        _state.update {
+            it.copy(importing = true, importName = session.title, importDurationMs = picked.durationMs)
+        }
+        orchestrator.start(session, launch.asrSpec, launch.mtSpec, settings)
+
+        scope.launch {
+            try {
+                var offset = 0
+                // 每 25 秒音频一个背压窗口：窗口内帧投递完后用 syncFrames 等 ASR 追平，
+                // 防止无界 Channel 在长录音下堆积过多帧导致内存膨胀。
+                val batchSamples = 25_000 / 20 * FRAME_SAMPLES
+                var failed = false
+                while (offset < picked.pcm.size) {
+                    val end = minOf(offset + batchSamples, picked.pcm.size)
+                    var i = offset
+                    while (i < end) {
+                        val j = minOf(i + FRAME_SAMPLES, end)
+                        orchestrator.onAudioFrame(picked.pcm.copyOfRange(i, j))
+                        i = j
+                    }
+                    offset = end
+                    orchestrator.syncFrames()
+                    if (_state.value.meeting.phase == SessionPhase.ERROR) {
+                        failed = true
+                        break
+                    }
+                }
+                if (failed) {
+                    _state.update { it.copy(importing = false, importName = null, importDurationMs = 0L) }
+                    activeSessionId = null
+                    runCatching { orchestrator.releaseAll() }
+                    showToast("导入转写失败：语音模型无法加载")
+                } else {
+                    stopMeeting()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                runCatching { services.log("ReMeetImport", "导入转写失败：${t.message}") }
+                _state.update { it.copy(importing = false, importName = null, importDurationMs = 0L) }
+                activeSessionId = null
+                runCatching { orchestrator.releaseAll() }
+                showToast("导入转写失败：${t.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    /**
+     * 调试 / 诊断用途：不经过麦克风，把一段 16 kHz 单声道 PCM 当作采集帧送入会话编排器。
+     * 用于在没有真实语音输入的环境下验证 ASR → 翻译 → 历史 的完整链路。
+     */
+    fun debugRunAudio(title: String?, pcm: ShortArray) {
+        val launch = buildSessionLaunch(title) ?: return
+        val session = launch.session
+        if (session.id.isEmpty()) return
+        activeSessionId = session.id
+        orchestrator.start(session, launch.asrSpec, launch.mtSpec, settings)
+        scope.launch {
+            val frameSize = 320
+            var offset = 0
+            var frames = 0
+            while (offset < pcm.size) {
+                val end = minOf(offset + frameSize, pcm.size)
+                orchestrator.onAudioFrame(pcm.copyOfRange(offset, end))
+                offset = end
+                frames++
+                if (frames % 16 == 0) kotlinx.coroutines.yield()
+            }
+            // 给编排器一点时间落盘正在进行的推理，然后按正常流程结束（含剩余块补转写与最终翻译）
+            kotlinx.coroutines.delay(300)
+            stopMeeting()
+        }
+    }
+
+    private data class SessionLaunch(
+        val session: MeetingSession,
+        val asrSpec: ModelSpec,
+        val mtSpec: ModelSpec?,
+    )
+
+    /** 校验就绪状态、构造会话与模型规格；不启动编排器 / 采集（由调用方决定）。 */
+    private fun buildSessionLaunch(title: String?): SessionLaunch? {
+        val s = _state.value
+        if (isSessionActive(s.meeting.phase)) return null
+        val readiness = s.readiness
+        if (!readiness.readyForMeeting) {
+            if (!s.nativeInfo.asrAvailable) {
+                showToast("语音原生库不可用，无法开始会议")
+            } else {
+                showToast("请先在模型管理中下载或导入语音模型")
+            }
+            return null
+        }
+        val asr = readiness.asr ?: return null
+        val asrPath = modelStore.installedPath(asr)
+        if (asrPath == null) {
+            showToast("语音模型文件缺失，请重新校验模型")
+            recomputeReadiness()
+            return null
+        }
+        // 翻译为可选步骤：只要翻译模型就绪就准备 MT 规格，
+        // 使"翻译当前段落"可按需触发；自动翻译仍由 settings.translationEnabled 控制。
+        val mtDescriptor: ModelDescriptor? =
+            if (readiness.translationReady) readiness.translation else null
+        val mtPath = mtDescriptor?.let { modelStore.installedPath(it) }
+        val threads = MemoryPolicy.threadCount(settings.threadMode, profile)
+        val asrSpec = MemoryPolicy.asrSpec(asr, asrPath, threads)
+        val mtSpec = if (mtDescriptor != null && mtPath != null) {
+            MemoryPolicy.translationSpec(mtDescriptor, mtPath, threads)
+        } else {
+            null
+        }
+
+        val now = services.clock()
+        val seq = s.sessions.size + 1
+        val session = MeetingSession(
+            id = "mtg-$now-${Random.nextInt(1000, 9999)}",
+            title = title?.trim()?.takeIf { it.isNotEmpty() } ?: "会议 ${seq.toString().padStart(2, '0')}",
+            startedAtMs = now,
+            targetLanguage = settings.targetLanguage,
+            status = SessionStatus.ACTIVE,
+        )
+        return SessionLaunch(session = session, asrSpec = asrSpec, mtSpec = mtSpec)
+    }
+
+    override fun pauseMeeting() {
+        orchestrator.pause()
+    }
+
+    override fun resumeMeeting() {
+        orchestrator.resume()
+    }
+
+    override fun stopMeeting() {
+        services.audioCapture.stop()
+        val sessionId = activeSessionId
+        val wasImporting = _state.value.importing
+        val importDurationMs = _state.value.importDurationMs
+        val completedRecording = runCatching { services.audioRecordingStore.finish() }.getOrNull()
+        // 导入模式没有实时采集：录音已通过 saveImported 写好，按其路径补齐 audioFileName。
+        val audioPath = completedRecording
+            ?: if (wasImporting && sessionId != null) {
+                runCatching { services.audioRecordingStore.path(sessionId) }.getOrNull()
+            } else {
+                null
+            }
+        scope.launch {
+            val finished = runCatching { orchestrator.stop() }.getOrNull()
+            if (finished != null) {
+                // 导入录音的「会议时长」以音频时长为准，而不是转写耗时。
+                val timed = if (wasImporting && importDurationMs > 0L) {
+                    finished.copy(endedAtMs = finished.startedAtMs + importDurationMs)
+                } else {
+                    finished
+                }
+                // 录音文件名由平台层按 sessionId 命名，这里只保存相对文件名，
+                // 实际路径由 AudioRecordingStore.path(sessionId) 解析，避免绑定绝对目录。
+                val withAudio = if (audioPath != null && sessionId != null) {
+                    timed.copy(audioFileName = "$sessionId.wav")
+                } else {
+                    timed
+                }
+                runCatching { services.sessionStore.save(withAudio) }
+                activeSessionId = null
+                if (wasImporting) {
+                    _state.update { it.copy(importing = false, importName = null, importDurationMs = 0L) }
+                }
+                reloadSessions()
+                showToast(if (wasImporting) "导入完成，已生成会议记录" else "会议已保存")
+
+                // 会议结束且转写全部落盘后，按需触发订正（后台串行执行）。
+                if (settings.correctionEnabled && withAudio.segments.isNotEmpty()) {
+                    requestCorrection(withAudio.id, manual = false)
+                }
+            } else if (wasImporting) {
+                _state.update { it.copy(importing = false, importName = null, importDurationMs = 0L) }
+            }
+        }
+    }
+
+    override fun toggleTranslation(enabled: Boolean) {
+        val updated = settings.copy(translationEnabled = enabled)
+        persistSettings(updated)
+        _state.update { it.copy(meeting = it.meeting.copy(translationEnabled = enabled)) }
+        if (isSessionActive(_state.value.meeting.phase)) {
+            orchestrator.setTranslationEnabled(enabled && _state.value.readiness.translationReady)
+        }
+        if (enabled && !_state.value.readiness.translationReady) {
+            showToast("尚未安装翻译模型，仅可进行转写")
+        }
+    }
+
+    override fun setTargetLanguage(code: String) {
+        val updated = settings.copy(targetLanguage = code)
+        persistSettings(updated)
+        _state.update { it.copy(meeting = it.meeting.copy(translationTarget = code)) }
+        if (isSessionActive(_state.value.meeting.phase)) {
+            orchestrator.setTargetLanguage(code)
+        }
+    }
+
+    override fun requestTranslateNow() {
+        if (!isSessionActive(_state.value.meeting.phase)) {
+            showToast("请先开始会议")
+            return
+        }
+        orchestrator.requestTranslateNow()
+    }
+
+    // ---------------------------------------------------------------------
+    // 订正与导出
+    // ---------------------------------------------------------------------
+
+    /**
+     * 对一场已保存的会议执行订正：加载订正模型 → 推理 → 按行对齐回写 → 持久化。
+     *
+     * - 用 [correctionMutex] 串行化，避免并发加载 4B 模型造成 OOM；
+     * - 订正模型在整场会议结束、ASR/MT 均已释放后才加载；
+     * - 失败时保留原文，状态置为 FAILED，用户可在历史页手动重试。
+     */
+    private fun requestCorrection(sessionId: String, manual: Boolean) {
+        scope.launch {
+            correctionMutex.withLock {
+                val readiness = _state.value.readiness
+                val correction = readiness.correction
+                if (correction == null || !readiness.correctionReady) {
+                    _state.update { it.copy(toast = "订正模型未就绪：请在模型管理中安装订正模型") }
+                    return@withLock
+                }
+                val path = modelStore.installedPath(correction)
+                if (path == null) {
+                    _state.update { it.copy(toast = "订正模型文件缺失，请重新校验") }
+                    return@withLock
+                }
+                val session = services.sessionStore.loadAll().firstOrNull { it.id == sessionId }
+                if (session == null || session.segments.isEmpty()) {
+                    if (manual) _state.update { it.copy(toast = "会议没有可订正的转写内容") }
+                    return@withLock
+                }
+
+                // 更新为 RUNNING（内存 + 磁盘）
+                markCorrection(session, CorrectionState.RUNNING, null, null)
+                _state.update { it.copy(correctionStatus = "正在订正会议记录（本地模型）…") }
+
+                val threads = MemoryPolicy.threadCount(settings.threadMode, profile)
+                val spec = MemoryPolicy.correctionSpec(correction, path, threads)
+                val succeed: Boolean = try {
+                    correctionEngine.load(spec)
+                    val input = buildCorrectionInput(session)
+                    val raw = correctionEngine.correctTranscript(input)
+                    val aligned = CorrectionAlign.align(raw, session.segments.size)
+                    val correctedSegments = session.segments.mapIndexed { index, seg ->
+                        val line = aligned.getOrNull(index)
+                        if (line.isNullOrEmpty()) seg else seg.copy(correctedText = line)
+                    }
+                    val finalText = correctedSegments.joinToString("\n") { s ->
+                        s.correctedText?.takeIf { it.isNotBlank() } ?: s.text
+                    }
+                    val updated = session.copy(
+                        segments = correctedSegments,
+                        correctedText = finalText,
+                        correctionState = CorrectionState.DONE,
+                    )
+                    runCatching { services.sessionStore.save(updated) }
+                    reloadSessions()
+                    _state.update { it.copy(toast = "会议记录已订正") }
+                    true
+                } catch (t: Throwable) {
+                    runCatching { services.log("ReMeetApp", "订正失败：${t.message}") }
+                    _state.update { it.copy(toast = "订正失败：${t.message ?: "未知错误"}") }
+                    false
+                } finally {
+                    runCatching { correctionEngine.release() }
+                }
+                if (!succeed) {
+                    markCorrection(session, CorrectionState.FAILED, null, null)
+                }
+                _state.update { it.copy(correctionStatus = null) }
+            }
+        }
+    }
+
+    /** 构造订正输入：编号 + 相对时间轴 + 原文，逐行喂给模型。 */
+    private fun buildCorrectionInput(session: MeetingSession): String =
+        session.segments
+            .sortedBy { it.sequence }
+            .mapIndexed { index, seg ->
+                val offset = cn.helilab.remeet.shared.ui.components.relativeOffsetMs(
+                    seg.startMs,
+                    session.startedAtMs,
+                )
+                "${index + 1} [${TranscriptExport.formatClock(offset)}] ${seg.text.trim()}"
+            }
+            .joinToString("\n")
+
+    /** 更新会议订正状态到存储与 UI（不改变 segments）。 */
+    private suspend fun markCorrection(
+        session: MeetingSession,
+        state: CorrectionState,
+        text: String?,
+        @Suppress("UNUSED_PARAMETER") error: String?,
+    ) {
+        val updated = session.copy(correctionState = state, correctedText = text ?: session.correctedText)
+        runCatching { services.sessionStore.save(updated) }
+        _state.update { s ->
+            s.copy(sessions = s.sessions.map { if (it.id == session.id) updated else it })
+        }
+    }
+
+    override fun correctSession(sessionId: String) {
+        requestCorrection(sessionId, manual = true)
+    }
+
+    override fun exportTranscript(sessionId: String, format: String, includeTranslation: Boolean) {
+        scope.launch {
+            val session = services.sessionStore.loadAll().firstOrNull { it.id == sessionId }
+            if (session == null) {
+                showToast("会议不存在")
+                return@launch
+            }
+            val exportFormat = runCatching { TranscriptExport.Format.valueOf(format.uppercase()) }
+                .getOrDefault(TranscriptExport.Format.SRT)
+            val options = TranscriptExport.Options(
+                format = exportFormat,
+                textSource = TranscriptExport.TextSource.CORRECTED,
+                includeTranslation = includeTranslation,
+            )
+            val content = TranscriptExport.export(session, options)
+            val fileName = TranscriptExport.fileName(session, exportFormat)
+            val path = runCatching { services.fileExportService.writeText(fileName, content) }.getOrNull()
+            if (path == null) {
+                showToast("导出失败：无法写入文件")
+                return@launch
+            }
+            showToast("已导出：${fileName}")
+            runCatching { services.fileExportService.share(path, exportFormat.mimeType) }
+        }
+    }
+
+    override fun exportRecording(sessionId: String) {
+        scope.launch {
+            val session = services.sessionStore.loadAll().firstOrNull { it.id == sessionId }
+            if (session == null || session.audioFileName == null) {
+                showToast("这场会议没有录音")
+                return@launch
+            }
+            val source = services.audioRecordingStore.path(sessionId)
+            if (source == null) {
+                showToast("录音文件不存在或已被清理")
+                return@launch
+            }
+            val targetName = TranscriptExport.fileName(session, TranscriptExport.Format.SRT)
+                .removeSuffix(".srt") + ".wav"
+            val path = runCatching { services.fileExportService.copyFile(source, targetName) }.getOrNull()
+            if (path == null) {
+                showToast("导出录音失败")
+                return@launch
+            }
+            showToast("已导出录音：$targetName")
+            runCatching { services.fileExportService.share(path, "audio/wav") }
+        }
+    }
+
+    override fun exportTranscriptToDocument(sessionId: String, format: String, includeTranslation: Boolean) {
+        val session = _state.value.sessions.firstOrNull { it.id == sessionId }
+        if (session == null) {
+            showToast("会议不存在")
+            return
+        }
+        val exportFormat = runCatching { TranscriptExport.Format.valueOf(format.uppercase()) }
+            .getOrDefault(TranscriptExport.Format.SRT)
+        val content = TranscriptExport.export(
+            session,
+            TranscriptExport.Options(
+                format = exportFormat,
+                textSource = TranscriptExport.TextSource.CORRECTED,
+                includeTranslation = includeTranslation,
+            ),
+        )
+        val fileName = TranscriptExport.fileName(session, exportFormat)
+        services.documentExportService.saveText(fileName, exportFormat.mimeType, content) { ok ->
+            showToast(if (ok) "已保存文档：$fileName" else "未保存文档（已取消或写入失败）")
+        }
+    }
+
+    override fun exportRecordingToDocument(sessionId: String) {
+        val session = _state.value.sessions.firstOrNull { it.id == sessionId }
+        if (session == null || session.audioFileName == null) {
+            showToast("这场会议没有录音")
+            return
+        }
+        val source = services.audioRecordingStore.path(sessionId)
+        if (source == null) {
+            showToast("录音文件不存在或已被清理")
+            return
+        }
+        val targetName = TranscriptExport.fileName(session, TranscriptExport.Format.SRT)
+            .removeSuffix(".srt") + ".wav"
+        services.documentExportService.saveFile(targetName, "audio/wav", source) { ok ->
+            showToast(if (ok) "已保存录音：$targetName" else "未保存录音（已取消或写入失败）")
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 设置
+    // ---------------------------------------------------------------------
+
+    override fun updateThreadMode(mode: ThreadMode) {
+        persistSettings(settings.copy(threadMode = mode))
+        if (isSessionActive(_state.value.meeting.phase)) {
+            showToast("线程模式将在下次会议生效")
+        }
+    }
+
+    override fun updateThemeMode(mode: ThemeMode) {
+        persistSettings(settings.copy(themeMode = mode))
+    }
+
+    override fun updateAsrQuantization(quantization: String) {
+        persistSettings(settings.copy(asrQuantization = quantization))
+        recomputeReadiness()
+        val effective = _state.value.readiness.asr
+        if (effective != null && effective.quantization != quantization) {
+            showToast("当前设备内存不足，已回退到 ${effective.displayName}")
+        }
+    }
+
+    override fun updateTranslationPreference(preference: TranslationModelPreference) {
+        persistSettings(settings.copy(translationPreference = preference))
+        recomputeReadiness()
+        val effective = _state.value.readiness.translation
+        if (preference == TranslationModelPreference.MT_7B && effective != null &&
+            effective.quantization != "MT_7B" && effective.id != ModelCatalog.MT_7B_Q4_K_M.id
+        ) {
+            showToast("当前设备内存不足，翻译默认使用 ${effective.displayName}")
+        }
+    }
+
+    override fun updateAudioInput(input: AudioInputPreference) {
+        persistSettings(settings.copy(audioInput = input))
+    }
+
+    override fun updateAutoTranslateOnSilence(enabled: Boolean) {
+        persistSettings(settings.copy(autoTranslateOnSilence = enabled))
+    }
+
+    override fun updateAutoTranslationWindow(enabled: Boolean) {
+        persistSettings(settings.copy(autoTranslationWindow = enabled))
+    }
+
+    override fun updateCorrectionEnabled(enabled: Boolean) {
+        persistSettings(settings.copy(correctionEnabled = enabled))
+    }
+
+    override fun updateKeepAudioRecording(enabled: Boolean) {
+        persistSettings(settings.copy(keepAudioRecording = enabled))
+    }
+
+    // ---------------------------------------------------------------------
+    // 模型管理
+    // ---------------------------------------------------------------------
+
+    override fun refreshModels() {
+        scope.launch {
+            runCatching { modelStore.refresh() }
+            recomputeReadiness()
+            showToast("模型列表已刷新")
+        }
+    }
+
+    override fun downloadModel(modelId: String) {
+        val descriptor = ModelCatalog.byId(modelId) ?: return
+        scope.launch {
+            showToast("开始下载 ${descriptor.displayName}")
+            val result = runCatching { modelStore.download(descriptor) }.getOrElse { Result.failure(it) }
+            recomputeReadiness()
+            if (result.isSuccess) {
+                showToast("${descriptor.displayName} 下载完成")
+            } else {
+                val msg = result.exceptionOrNull()?.message ?: "未知错误"
+                if (msg.contains("取消")) {
+                    showToast("已取消下载")
+                } else {
+                    showToast("下载失败：$msg")
+                }
+            }
+        }
+    }
+
+    override fun cancelDownload(modelId: String) {
+        val descriptor = ModelCatalog.byId(modelId) ?: return
+        scope.launch {
+            runCatching { modelStore.cancelDownload(descriptor) }
+            recomputeReadiness()
+            showToast("已取消下载")
+        }
+    }
+
+    override fun verifyModel(modelId: String) {
+        val descriptor = ModelCatalog.byId(modelId) ?: return
+        scope.launch {
+            showToast("正在校验 ${descriptor.displayName} …")
+            val ok = runCatching { modelStore.verify(descriptor) }.getOrDefault(false)
+            recomputeReadiness()
+            showToast(if (ok) "${descriptor.displayName} 校验通过" else "${descriptor.displayName} 校验失败")
+        }
+    }
+
+    override fun deleteModel(modelId: String) {
+        val descriptor = ModelCatalog.byId(modelId) ?: return
+        scope.launch {
+            runCatching { modelStore.delete(descriptor) }
+            recomputeReadiness()
+            showToast("已删除 ${descriptor.displayName}")
+        }
+    }
+
+    override fun importModel(modelId: String, sourcePath: String) {
+        val descriptor = ModelCatalog.byId(modelId) ?: return
+        val trimmed = sourcePath.trim()
+        if (trimmed.isEmpty()) {
+            showToast("请输入模型文件的绝对路径")
+            return
+        }
+        scope.launch {
+            showToast("正在导入 ${descriptor.displayName} …")
+            val result = runCatching { modelStore.importFromPath(descriptor, trimmed) }.getOrElse { Result.failure(it) }
+            recomputeReadiness()
+            if (result.isSuccess) {
+                showToast("${descriptor.displayName} 导入成功")
+            } else {
+                showToast("导入失败：${result.exceptionOrNull()?.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 历史
+    // ---------------------------------------------------------------------
+
+    override fun togglePlayback(sessionId: String) {
+        val playback = _state.value.playback
+        if (playback.sessionId == sessionId) {
+            if (playback.isPlaying) {
+                services.audioPlaybackService.pause()
+                return
+            }
+            // 已加载同一场录音：从当前位置继续；播放到末尾则重新开始。
+            val atEnd = playback.durationMs > 0L && playback.positionMs >= playback.durationMs - 250L
+            if (!atEnd) {
+                services.audioPlaybackService.resume()
+                return
+            }
+        }
+        val session = _state.value.sessions.firstOrNull { it.id == sessionId }
+        if (session == null) {
+            showToast("会议不存在")
+            return
+        }
+        if (session.audioFileName == null) {
+            showToast("这场会议没有录音")
+            return
+        }
+        val path = services.audioRecordingStore.path(sessionId)
+        if (path == null) {
+            showToast("录音文件不存在或已被清理")
+            return
+        }
+        services.audioPlaybackService.play(sessionId, path, session.durationMs)
+    }
+
+    override fun seekPlayback(positionMs: Long) {
+        if (_state.value.playback.sessionId == null) return
+        services.audioPlaybackService.seekTo(positionMs)
+    }
+
+    override fun stopPlayback() {
+        services.audioPlaybackService.stop()
+    }
+
+    override fun deleteSession(sessionId: String) {
+        if (_state.value.playback.sessionId == sessionId) {
+            services.audioPlaybackService.stop()
+        }
+        scope.launch {
+            runCatching { services.sessionStore.delete(sessionId) }
+            _state.update { s ->
+                s.copy(
+                    sessions = s.sessions.filterNot { it.id == sessionId },
+                    selectedSessionId = if (s.selectedSessionId == sessionId) null else s.selectedSessionId,
+                )
+            }
+            showToast("已删除会议记录")
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 消息
+    // ---------------------------------------------------------------------
+
+    override fun dismissMessage() {
+        _state.update { it.copy(toast = null) }
+    }
+
+    private companion object {
+        /** 一帧 20 ms 的 16 kHz PCM16 采样数。 */
+        const val FRAME_SAMPLES = 320
+    }
+}

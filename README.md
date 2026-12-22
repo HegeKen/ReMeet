@@ -4,7 +4,7 @@
 
 在**完全离线**的条件下把会议语音转成文字，并把转写文本翻译成目标语言：ASR 使用本地 GGUF 模型 **Qwen3-ASR-1.7B**（经 `transcribe.cpp`），机器翻译使用本地 GGUF 模型 **Hy-MT3-7B / 1.8B**（经 `llama.cpp`）。音频、转写与译文全程留在设备上，适用于隐私敏感的会议场景。
 
-`Kotlin 2.4.20` · `Compose Multiplatform 1.12.1` · `MIUIX 0.9.4` · `Android 9+（minSdk 28 / targetSdk 36 / compileSdk 37）` · `arm64-v8a`
+`Kotlin 2.4.20` · `Compose Multiplatform 1.13.0` · `MIUIX 0.9.5-rc06（Glass）` · `Android 9+（minSdk 28 / targetSdk 36 / compileSdk 37.2）` · `arm64-v8a` · 包名 `cn.helilab.remeet`
 
 > 技术设计详见 [Development.md](Development.md)；实现架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；可视化设计图文档见 [docs/DESIGN.html](docs/DESIGN.html)（浏览器直接打开）。
 
@@ -19,7 +19,11 @@
 | 确定性模型切换 | 手机端 7B 翻译模型无法与 ASR 同时常驻：`ModelLifecycleManager` 执行「释放 ASR → 加载 MT → 批量翻译 → 释放 MT → 重载 ASR」，翻译窗口期间 PCM 持续缓冲，恢复后补转写**不丢句** |
 | 平板双模型常驻 | 总内存 ≥ 12 GB 且可用内存满足 `availMem ≥ MT 大小 × 1.6 + 500 MB` 时双模型同时常驻，ASR 不暂停，翻译延迟显著降低 |
 | 低内存回退 | 总内存 < 7 GB（如 6 GB 机型）自动选用 Hy-MT3-1.8B；`onTrimMemory` 映射为内存压力级别，主动释放翻译引擎并暂停自动翻译 |
-| 自适应 UI | MIUIX（HyperOS 视觉）驱动：Compact 手机单列卡片 + 底部 `NavigationBar`；Medium/Expanded 平板 `NavigationRail` + 40% 原文 / 60% 译文双栏按 segment 对齐同步滚动 |
+| 自适应 UI | Compact 手机：玻璃顶栏 + 底部 `GlassNavigationBar` + 单列卡片；Expanded 平板：可折叠 `GlassNavigationRail` + 40% 原文 / 60% 译文双栏；模型页为平板侧栏总览 + 双列模型网格 |
+| Glass UI | MIUIX 0.9.5-rc06 Glass 组件：`GlassTopAppBar` / `GlassNavigationBar` / `GlassNavigationRail` / `GlassScrollableTabRow` / `GlassSegmentedTabRow` / `GlassDialog` / `GlassIconButton` / `GlassTextField`，卡片与按钮由 `glassPanel` 背景采样生成真实模糊；API < 33 自动退化为不透明填充 |
+| 会议录音导入 | 会议页「开始会议」后的「导入」按钮：系统文档选择器（SAF）选 WAV / MP3 / M4A / OGG / FLAC → `MediaExtractor` + `MediaCodec` 解码 → 16 kHz 单声道 → 复用 VAD / ASR / 翻译链路生成会议记录 |
+| 历史录音回放 | 历史详情内置播放器：播放 / 暂停、拖动进度、当前句高亮、点击时间码跳转；录音文件同时可导出 |
+| 文档导出 | SRT / VTT / TXT / 录音都支持 **SAF「另存为文档」**（`ACTION_CREATE_DOCUMENT`）；原有系统分享（`ACTION_SEND` + FileProvider）路径保留，导出时二选一 |
 | 模型自管理 | 模型不随 APK 打包：应用内下载（镜像优先、断点续传）、SHA-256 校验、侧载导入、多量化版本并存与删除 |
 | 主题与隐私 | 跟随系统 / 浅色 / 深色，品牌色 `#3482FF`；无云端推理，数据不出设备 |
 
@@ -27,26 +31,24 @@
 
 ## 截图
 
-> 截图位预留于 `docs/screenshots/`，待真机运行后补充；下表为计划拍摄的界面。
+真机实拍（小米 25091RP04C · Android 17 · arm64-v8a）：
 
-| 计划文件 | 界面 | 要点 |
+| 文件 | 界面 | 要点 |
 |---|---|---|
-| `docs/screenshots/meeting-compact.png` | 会议页（Compact 手机） | 顶部录音状态胶囊、单列卡片（原文在上 / 译文在下）、底部控制栏与三 Tab |
-| `docs/screenshots/meeting-translating.png` | 会议页 · 翻译窗口 | 「翻译中」状态胶囊、当前 segment 高亮、译文占位 |
-| `docs/screenshots/meeting-expanded.png` | 会议页（Expanded 平板） | `NavigationRail` + 40% 原文 / 60% 译文双栏同步滚动 |
-| `docs/screenshots/history.png` | 历史（List-Detail） | 会议列表、详情（原文/译文对照） |
-| `docs/screenshots/models.png` | 模型管理 | 下载进度、校验、侧载导入、删除 |
-| `docs/screenshots/settings.png` | 设置 | 目标语言、线程档位、量化版本、翻译偏好、主题、音频输入 |
+| [meeting-expanded.png](docs/screenshots/meeting-expanded.png) | 会议页（平板） | Glass 侧栏 / 顶栏 + 开始会议 / 导入按钮 + 40% 原文 / 60% 译文双栏 |
+| [meeting-import.png](docs/screenshots/meeting-import.png) | 会议页 · 导入转写 | 「导入转写中」状态与进度、逐段出现的转写 |
+| [meeting-compact.png](docs/screenshots/meeting-compact.png) | 会议页（Compact 手机布局） | 底部 GlassNavigationBar + 单列卡片 |
+| [history-playback.png](docs/screenshots/history-playback.png) | 历史 · 回放控制 | 录音回放控制条、导出与工具 |
+| [history-playing.png](docs/screenshots/history-playing.png) | 历史 · 播放中 | 正在播放的句段高亮 |
+| [models-expanded.png](docs/screenshots/models-expanded.png) | 模型管理（平板） | 左侧固定「模型总览」+ 右侧 2 列玻璃模型卡片 |
+| [models-compact.png](docs/screenshots/models-compact.png) | 模型管理（Compact） | 顶部总览 + 单列卡片 |
+| [settings-expanded.png](docs/screenshots/settings-expanded.png) | 设置（平板） | GlassSegmentedTabRow 分段切换 |
 
-```text
-docs/screenshots/
-├── meeting-compact.png
-├── meeting-translating.png
-├── meeting-expanded.png
-├── history.png
-├── models.png
-└── settings.png
-```
+![会议页 · 平板](docs/screenshots/meeting-expanded.png)
+
+![模型管理 · 平板](docs/screenshots/models-expanded.png)
+
+![历史 · 录音回放](docs/screenshots/history-playback.png)
 
 ---
 
@@ -54,8 +56,8 @@ docs/screenshots/
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│  UI Layer · Compose Multiplatform 1.12.1 + MIUIX 0.9.4（仅 ui 包）   │
-│  Compact: 单栏卡片 + NavigationBar  ·  Wide: NavigationRail + 双栏   │
+│  UI Layer · Compose Multiplatform 1.13.0 + MIUIX 0.9.5-rc06（Glass）│
+│  Compact: 单栏玻璃卡片 + GlassNavigationBar · Wide: Rail + 双栏     │
 └──────────────────────────────────┬───────────────────────────────────┘
                 AppActions ↓       │       ↑ StateFlow<AppUiState>
 ┌──────────────────────────────────┴───────────────────────────────────┐
@@ -68,7 +70,7 @@ docs/screenshots/
 │  Android 实现（androidMain / androidApp）                             │
 │  TranscribeNative → libremeet_asr.so ← transcribe.cpp（Qwen3-ASR）    │
 │  LlamaNative      → libremeet_mt.so  ← llama.cpp（Hy-MT3-7B / 1.8B）  │
-│  AndroidAudioCapture（AudioRecord 16 kHz）· AndroidModelStore（文件） │
+│  AndroidAudioCapture · WAV 写入 · 导入解码 · MediaPlayer 回放 · SAF 导出 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -89,15 +91,15 @@ ReMeet/
 ├── README.md                         # 本文件
 ├── Development.md                    # 产品 / 技术规格（唯一原始设计文档）
 ├── settings.gradle.kts / build.gradle.kts / gradle.properties
-├── gradle/libs.versions.toml         # 版本目录：Kotlin 2.4.20、AGP 9.2.1、CMP 1.12.1、MIUIX 0.9.4（锁定）
+├── gradle/libs.versions.toml         # 版本目录：Kotlin 2.4.20、AGP 9.2.1、CMP 1.13.0、MIUIX 0.9.5-rc06（锁定）
 ├── docs/
 │   ├── CONTRACTS.md                  # 实现契约索引
 │   ├── ARCHITECTURE.md               # 技术架构文档
 │   ├── DESIGN.html                   # 单文件可视化设计图文档
-│   └── screenshots/                  # 截图（待补）
+│   └── screenshots/                  # 真机截图（8 张）
 ├── shared/                           # KMP 共享模块（com.android.kotlin.multiplatform.library）
 │   └── src/
-│       ├── commonMain/kotlin/com/remeet/shared/
+│       ├── commonMain/kotlin/cn/helilab/remeet/shared/
 │       │   ├── domain/               # Models.kt · AppContract.kt · DeviceProfile.kt · TranslationTriggerPolicy.kt
 │       │   ├── audio/                # AudioContracts.kt · SpeechChunker.kt
 │       │   ├── inference/            # Engines.kt（AsrEngine / TranslationEngine / ModelSpec）
@@ -106,7 +108,7 @@ ReMeet/
 │       │   ├── session/              # MeetingOrchestratorApi.kt · ModelLifecycleManager.kt · MeetingOrchestrator.kt
 │       │   ├── app/                  # AppController.kt · AppViewModel.kt
 │       │   └── ui/                   # ReMeetApp.kt · theme/ · adaptive/ · screens/ · components/（唯一可引用 MIUIX 的包）
-│       ├── androidMain/kotlin/com/remeet/shared/
+│       ├── androidMain/kotlin/cn/helilab/remeet/shared/
 │       │   ├── audio/AndroidAudioCapture.kt
 │       │   ├── model/AndroidModelStore.kt
 │       │   ├── storage/              # AndroidSessionStore.kt · AndroidSettingsStore.kt
@@ -115,7 +117,7 @@ ReMeet/
 │       └── commonTest/               # 纯逻辑主机单元测试
 ├── androidApp/                       # Android 应用入口
 │   └── src/main/
-│       ├── kotlin/com/remeet/app/    # MainActivity.kt · ReMeetApplication.kt · AppGraph.kt
+│       ├── kotlin/cn/helilab/remeet/app/    # MainActivity.kt · ReMeetApplication.kt · AppGraph.kt
 │       ├── AndroidManifest.xml
 │       └── jniLibs/arm64-v8a/        # libremeet_asr.so · libremeet_mt.so（原生构建产物）
 ├── native/                           # JNI 封装源码：mt/llama_jni.cpp · asr/transcribe_jni.cpp
@@ -131,7 +133,7 @@ ReMeet/
 | 项 | 要求 |
 |---|---|
 | JDK | 21（构建脚本默认 `JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home`） |
-| Android SDK | `compileSdk 37`、`targetSdk 36`、`minSdk 28`；平台工具（`adb`）与 build-tools |
+| Android SDK | `compileSdk 37.2`（`compileSdk { release(37) { minorApiLevel = 2 } }`，MIUIX 0.9.5-rc06 要求 ≥ 37.1）、`targetSdk 36`、`minSdk 28`；平台工具（`adb`）与 build-tools |
 | Android NDK | 27.1（仅在需要重新编译 `.so` 时使用；仓库/产物已含预编译 `jniLibs/arm64-v8a/*.so`） |
 | 设备 | 真机 **arm64-v8a**、Android 9（API 28）及以上；模拟器通常无法满足 7B 推理所需内存与性能 |
 | 内存 | 建议 ≥ 8 GB 运行 7B 切换方案；6 GB 机型自动默认 Hy-MT3-1.8B；≥ 12 GB 平板可双模型常驻 |
@@ -203,11 +205,11 @@ adb install -r androidApp/build/outputs/apk/debug/*.apk
 
 - **外部私有目录（adb push 即可）**：
   ```bash
-  adb push Hy-MT3-1.8B-Q4_K_M.gguf /sdcard/Android/data/com.remeet.app/files/models/
+  adb push Hy-MT3-1.8B-Q4_K_M.gguf /sdcard/Android/data/cn.helilab.remeet/files/models/
   ```
   在「模型管理」点击**刷新**：应用会按文件名 + 字节数识别该目录中的模型并直接使用；建议随后点「校验」重算 SHA-256。也可点「导入」把文件复制到内部私有目录并强制校验后使用。
 - **应用内导入**：「模型管理 → 导入」选择本地 GGUF 文件（`importFromPath`）：先复制为临时文件 → SHA-256 校验 → 原子改名到 `filesDir/models/`。
-- 正式存储位置：`/data/data/com.remeet.app/files/models/`（内部私有目录）。
+- 正式存储位置：`/data/data/cn.helilab.remeet/files/models/`（内部私有目录）。
 
 > 部分系统 / 文件管理器限制访问 `Android/data`，此时优先使用应用内导入；文件必须与目录中的文件名、字节数、SHA-256 完全一致。
 
@@ -221,7 +223,19 @@ adb install -r androidApp/build/outputs/apk/debug/*.apk
 2. 进入**会议**页，点击开始并授予麦克风权限；顶部出现红色录音状态与计时；
 3. 正常讲话，停顿后原文片段会增量出现在卡片中（每条片段是一次 VAD 分块转写的最终结果，并附带检测到的语言）。
 
-### 2. 翻译何时触发
+### 2. 导入会议录音（语音转文字生成会议记录）
+
+**会议**页「开始会议」右侧新增 **导入** 按钮，通过系统文档选择器（`ACTION_OPEN_DOCUMENT`，SAF）选取录音：
+
+1. 支持 WAV / MP3 / M4A / OGG / FLAC 等系统可解码的音频；
+2. 应用用 `MediaExtractor` + `MediaCodec` 解码，自动下混为单声道并重采样为 16 kHz PCM16；
+3. 解码后的音频写入 `files/recordings/<sessionId>.wav`（与实时会议同一目录，可在历史页回放 / 导出）；
+4. 复用实时会议同一套 `SpeechChunker → ASR → 翻译 → 订正` 链路逐段转写；导入期间显示「导入转写中」与进度；
+5. 完成后自动保存为一条会议记录（标题取文件名，时长取音频时长），并按设置触发本地订正。
+
+> 语音模型与（可选的）翻译 / 订正模型就绪条件与实时会议一致；转写时按 25 秒音频一个背压窗口送入编排器，避免长录音占满内存。
+
+### 3. 翻译何时触发
 
 满足任一条件即触发翻译 `TranslationTriggerPolicy`：
 
@@ -230,7 +244,7 @@ adb install -r androidApp/build/outputs/apk/debug/*.apk
 - 检测到 **≥ 3 秒长静音**（可自动进入翻译窗口）；
 - 手动点击**「翻译当前段落」**。
 
-### 3. 翻译窗口（手机端 · 切换模式）
+### 4. 翻译窗口（手机端 · 切换模式）
 
 7B 翻译模型无法与 ASR 同时常驻手机内存。触发翻译后应用短暂进入**翻译中**状态：
 
@@ -243,30 +257,29 @@ adb install -r androidApp/build/outputs/apk/debug/*.apk
 - 切换开销约 3–5 秒（设计目标，取决于设备）；这是以「窗口」为单位换取不 OOM 的确定性取舍；
 - 平板满足常驻条件时**没有翻译窗口**：句子转写完成后立即异步翻译。
 
-### 4. 双栏阅读（平板 / 宽屏）
+### 5. 双栏阅读（平板 / 宽屏）
 
-宽屏（`widthDp ≥ 840`，或 `widthDp ≥ 600` 且横向）下会议页为双栏：
+宽屏（`widthDp ≥ 840`，`GlassNavigationRail` 展开）下会议页为双栏；宽屏的判定仍是 `widthDp ≥ 840 || (widthDp ≥ 600 && widthDp > height)`：
 
 - 左栏 40%：原文转写流；右栏 60%：译文流；
 - 两栏按 segment 对齐**同步滚动**，当前正在翻译的片段高亮。
 
-### 5. 历史、模型管理与设置
+### 6. 历史、模型管理与设置
 
-- **历史**：List-Detail 查看已完成会议，展开原文与译文对照，可删除单条会话（不影响正在进行的会议）；
-- **模型管理**：下载 / 取消 / 校验 / 导入 / 删除，查看进度与失败原因；
+- **历史**：List-Detail 查看已完成会议。详情顶部是**录音回放**玻璃控制条：播放 / 暂停、拖动进度、显示「当前位置 / 总时长」；逐句对照，正在播放的句段会高亮，点击任一时间码跳转到该录音位置。可删除单条会话（不影响正在进行的会议）；
+- **模型管理**：平板（Expanded）左侧固定「模型总览」侧栏（安装进度 / 就绪状态 / 部署形态 / 设备内存 / 重新扫描），右侧双列模型网格；手机与 Medium 为顶部总览 + 响应式双列 / 单列网格。下载 / 取消 / 校验 / 导入 / 删除，查看进度与失败原因；
 - **设置**：翻译开关、目标语言、自动翻译与自动翻译窗口、ASR 量化、翻译模型偏好（自动 / 7B / 1.8B）、线程档位（省电 2 线程 / 平衡 ≤4 / 性能 ≤6）、音频输入（麦克风 / 语音识别优化 / 系统内录）、主题（跟随系统 / 浅色 / 深色）。
 
-### 6. 会议记录订正与导出
+### 7. 会议记录订正与导出
 
-会议结束、转写全部落盘后，若已安装订正模型且内存充足，应用会在后台自动订正整篇文稿（顶部显示「正在订正会议记录」横幅）。也可在历史详情页点**「订正记录」**手动触发或重试。订正只改错别字 / 标点 / 断句，原文始终保留，历史页逐句显示「订正：…」。
+会议结束、转写全部落盘后，若已安装订正模型且内存充足，应用会在后台自动订正整篇文稿（底部显示「正在订正会议记录」横幅）。也可在历史详情页点**「订正记录」**手动触发或重试。订正只改错别字 / 标点 / 断句，原文始终保留，历史页逐句显示「订正：…」。
 
-历史详情页提供四个导出入口：
+历史详情页提供四个导出入口：**SRT / VTT / TXT / 导出录音**。每次点击都会弹出玻璃对话框，让用户二选一：
 
-- **SRT / VTT**：带时轴字幕，时间轴以会议开始为 0 点；默认使用订正文本，可包含译文；
-- **TXT**：纯文稿（含时长、订正全文、逐句记录，可选时轴与译文）；
-- **导出录音**：把会议期间落盘的 16 kHz 单声道 PCM16 WAV 导出。
+- **另存为文档…（推荐）**：走 Android Storage Access Framework（文档提供程序）——`Intent.ACTION_CREATE_DOCUMENT` 打开系统「另存为」界面，由用户选择下载、云盘、SD 卡等位置；应用用 `ContentResolver.openOutputStream(uri)` 写入文本或复制 WAV。
+- **分享（保留原路径）**：仍写入应用外部私有目录 `Android/data/cn.helilab.remeet/files/exports/`，再通过 FileProvider `content://` URI + `ACTION_SEND` 系统分享面板发出。
 
-导出文件写入应用外部私有目录 `Android/data/com.remeet.app/files/exports/` 并通过系统分享面板发出（FileProvider `content://` URI）；录音原始文件在内部私有目录 `files/recordings/<sessionId>.wav`。设置页可关闭「自动订正会议记录」与「保存会议录音」。
+格式说明：**SRT / VTT** 为带时轴字幕，时间轴以会议开始为 0 点，默认使用订正文本；**TXT** 为纯文稿（含时长、订正全文、逐句记录）；**导出录音**为 16 kHz 单声道 PCM16 WAV。录音原始文件在内部私有目录 `files/recordings/<sessionId>.wav`。设置页可关闭「自动订正会议记录」与「保存会议录音」。
 
 ---
 
@@ -310,7 +323,9 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 | 仅 arm64-v8a | 32 位设备不纳入支持；不提供 armeabi-v7a |
 | 模型体积 | 模型不随 APK 分发，首次使用需下载 1.2–5.2 GB（可用侧载） |
 | 延迟为设计目标 | 30 s 块转写 ≤ 5–8 s、单句翻译 ≤ 3–6 s、切换 ≤ 3–5 s 均为 4 线程 ARM 中端机的设计预期，需真机校准 |
-| MIUIX 实验性 | MIUIX 0.9.4 API 可能变更：版本已在 `gradle/libs.versions.toml` 锁定，且依赖严格隔离在 `shared/.../ui` 包 |
+| MIUIX 实验性 | MIUIX 0.9.5-rc06（含 Glass）为 RC 版本，API 可能变更：版本已在 `gradle/libs.versions.toml` 锁定，且依赖严格隔离在 `shared/.../ui` 包 |
+| Glass 兼容 | Glass 模糊依赖 RuntimeShader（Android 13 / API 33+）；API 28–32 上自动退化为不透明主题填充（已在 Manifest 对 `miuix-blur` 做 `tools:overrideLibrary`） |
+| 导入支持格式 | 依赖系统 `MediaExtractor` / `MediaCodec` 支持的音频容器，常见 WAV / MP3 / M4A / OGG / FLAC 可用；DRM 音频、部分非常规编码可能无法解码 |
 | 目标平台 | 当前仅交付 Android；KMP 结构保留 iOS 等平台扩展位，但未实现 |
 
 ---

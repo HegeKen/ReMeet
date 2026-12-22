@@ -12,8 +12,12 @@ kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
 
     androidLibrary {
-        namespace = "com.remeet.shared"
-        compileSdk = libs.versions.compileSdk.get().toInt()
+        namespace = "cn.helilab.remeet.shared"
+        compileSdk {
+            version = release(libs.versions.compileSdk.get().toInt()) {
+                minorApiLevel = 2
+            }
+        }
         minSdk = libs.versions.minSdk.get().toInt()
         compilerOptions { jvmTarget.set(JvmTarget.JVM_21) }
         // commonTest 同时作为 Android 主机测试运行（JVM 单测，无需设备）
@@ -28,10 +32,11 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.ui.backhandler)
 
-            // MIUIX（锁定 0.9.4；UI 依赖隔离在 com.remeet.shared.ui 包内）
+            // MIUIX（锁定 0.9.5-rc06；Glass 组件；UI 依赖隔离在 cn.helilab.remeet.shared.ui 包内）
             implementation(libs.miuix.ui)
             implementation(libs.miuix.preference)
-            implementation(libs.miuix.icons)
+            implementation(libs.miuix.glass)
+            implementation(libs.miuix.icons.symbol)
 
             // 仅用于 WindowSizeClass 断点数据源（所有可见组件均来自 MIUIX）
             api(libs.compose.adaptive)
