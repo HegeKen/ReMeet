@@ -193,7 +193,6 @@ private fun SessionListItem(
         modifier = Modifier
             .fillMaxWidth()
             .glassSurface(shape = shape, shadow = GlassShadows.Low)
-            .clip(shape)
             .background(
                 if (selected) scheme.primary.copy(alpha = 0.12f) else Color.Transparent,
             )
@@ -632,7 +631,6 @@ private fun HistorySegmentCard(
         modifier = Modifier
             .fillMaxWidth()
             .glassSurface(shape = shape, shadow = GlassShadows.Low)
-            .clip(shape)
             .background(if (highlighted) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

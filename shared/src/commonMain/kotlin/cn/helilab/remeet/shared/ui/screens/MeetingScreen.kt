@@ -550,7 +550,6 @@ private fun SegmentCard(
         modifier = Modifier
             .fillMaxWidth()
             .glassSurface(shape = shape, shadow = GlassShadows.Low)
-            .clip(shape)
             .background(if (highlighted) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
