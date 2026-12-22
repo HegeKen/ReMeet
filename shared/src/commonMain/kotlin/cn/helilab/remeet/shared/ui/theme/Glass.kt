@@ -41,7 +41,7 @@ val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
  *
  * 注意：`glassPanel` 自己已完成形状裁剪，**不要在它后面再接 `.clip(shape)`**。
  * `GlassShape` 的连续圆角轮廓与 `Modifier.clip` 的普通圆角轮廓不同，二次裁剪会在
- * 左上角等位置露出一块页面底色（白缺口）；This was the cause of the corner artifact.
+ * 左上角等位置露出一块页面底色（白缺口）。
  */
 @Composable
 fun Modifier.glassSurface(
