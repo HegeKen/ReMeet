@@ -75,28 +75,34 @@ interface FileExportService {
  * 通过系统文档 UI（Android Storage Access Framework）导出文件。
  *
  * 与 [FileExportService.share] 并存：分享路径保留，同时提供「另存为文档」路径。
- * Android 端用 `ACTION_CREATE_DOCUMENT` 让用户选择保存位置，再用 ContentResolver 写入。
+ * Android 端默认用 `ACTION_CREATE_DOCUMENT` 新建文档；[overwriteExisting] 为 true 时改用
+ * `ACTION_OPEN_DOCUMENT` 选择已有文档并覆盖写入（系统的新建文档界面遇到同名文件会
+ * 自动生成 “(1)” 副本，不能替换原文件）。
  */
 interface DocumentExportService {
     /**
      * 弹出系统“另存为”文档选择器并写入 UTF-8 文本。
+     * @param overwriteExisting true：打开“选择已有文档”并覆盖；false：新建文档。
      * @return 是否成功发起选择器（最终写入结果通过 [onResult] 回调：true 成功）。
      */
     fun saveText(
         suggestedName: String,
         mimeType: String,
         content: String,
+        overwriteExisting: Boolean = false,
         onResult: (Boolean) -> Unit = {},
     ): Boolean
 
     /**
      * 弹出系统“另存为”文档选择器并复制已有文件（会议录音 WAV）。
+     * @param overwriteExisting true：打开“选择已有文档”并覆盖；false：新建文档。
      * @return 是否成功发起选择器。
      */
     fun saveFile(
         suggestedName: String,
         mimeType: String,
         sourcePath: String,
+        overwriteExisting: Boolean = false,
         onResult: (Boolean) -> Unit = {},
     ): Boolean
 }

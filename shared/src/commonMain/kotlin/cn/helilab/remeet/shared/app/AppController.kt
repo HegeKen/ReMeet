@@ -112,6 +112,15 @@ class AppController(
                 .getOrDefault(emptyList())
             val sessions = rawSessions
                 .map { withDateTimeTitle(it) }
+                // 进程重启后不可能还有订正在执行：把上次被中断的 RUNNING 恢复成可重试的 FAILED，
+                // 避免历史页一直显示「订正中」的假状态。
+                .map { session ->
+                    if (session.correctionState == CorrectionState.RUNNING) {
+                        session.copy(correctionState = CorrectionState.FAILED)
+                    } else {
+                        session
+                    }
+                }
                 .sortedByDescending { it.startedAtMs }
             runCatching { modelStore.refresh() }
 
@@ -128,10 +137,25 @@ class AppController(
                     ),
                 )
             }
-            // 旧版本的 "import_test" / "会议 01" 标题在内存中统一为开始日期-时间，并写回磁盘。
+            // 编排器自己持有一份 MeetingUiState（初始 translationEnabled=false / targetLanguage="en"），
+            // 其 StateFlow 初始值会在下面订阅时整体覆盖 _state.meeting。这里先把已持久化的设置同步进去，
+            // 否则重启后界面显示「自动翻译：关」、实际开始会议/导入仍按 settings 开启（已真机复现）。
+            orchestrator.setTranslationEnabled(loadedSettings.translationEnabled)
+            orchestrator.setTargetLanguage(loadedSettings.targetLanguage)
+            val interruptedCorrections =
+                rawSessions.count { it.correctionState == CorrectionState.RUNNING }
+            if (interruptedCorrections > 0) {
+                runCatching {
+                    services.log(
+                        "ReMeetApp",
+                        "检测到 $interruptedCorrections 场被中断的订正，已标记为失败并可手动重试",
+                    )
+                }
+            }
+            // 标题规范化为开始日期-时间；同时把中断的订正状态写回磁盘。
             rawSessions.forEach { raw ->
                 val normalized = sessions.firstOrNull { it.id == raw.id }
-                if (normalized != null && normalized.title != raw.title) {
+                if (normalized != null && normalized != raw) {
                     runCatching { services.sessionStore.save(normalized) }
                 }
             }
@@ -615,8 +639,14 @@ class AppController(
                     correctionEngine.load(spec)
                     val input = buildCorrectionInput(session)
                     val raw = correctionEngine.correctTranscript(input)
-                    val aligned = CorrectionAlign.align(raw, session.segments.size)
-                    val correctedSegments = session.segments.mapIndexed { index, seg ->
+                    // 不仅看「至少有一行」：模型必须保留原文每一个编号，且每个 [时间] 都不变。
+                    val validation = CorrectionAlign.validate(raw, input)
+                    if (!validation.complete) {
+                        throw IllegalStateException("订正结果未通过编号行与时间轴校验，未写入会议记录")
+                    }
+                    val aligned = validation.lines
+                    // 输入按 sequence 排序编号，回写也必须用同一顺序，避免旧数据乱序时错配。
+                    val correctedSegments = session.segments.sortedBy { it.sequence }.mapIndexed { index, seg ->
                         val line = aligned.getOrNull(index)
                         if (line.isNullOrEmpty()) seg else seg.copy(correctedText = line)
                     }
@@ -633,8 +663,14 @@ class AppController(
                     _state.update { it.copy(toast = "会议记录已订正") }
                     true
                 } catch (t: Throwable) {
-                    runCatching { services.log("ReMeetApp", "订正失败：${t.message}") }
-                    _state.update { it.copy(toast = "订正失败：${t.message ?: "未知错误"}") }
+                    val detail = t.message?.trim().orEmpty()
+                    val message = when {
+                        detail.isEmpty() -> "订正失败：未知错误"
+                        detail.startsWith("订正") -> detail
+                        else -> "订正失败：$detail"
+                    }
+                    runCatching { services.log("ReMeetApp", message) }
+                    _state.update { it.copy(toast = message) }
                     false
                 } finally {
                     runCatching { correctionEngine.release() }
@@ -676,6 +712,52 @@ class AppController(
 
     override fun correctSession(sessionId: String) {
         requestCorrection(sessionId, manual = true)
+    }
+
+    /**
+     * 把逐句订正稿写回正式转写正文并持久化，解决「订正只在 correctedText 对照里、
+     * 重启后主记录仍是原文」的问题。用户明确点「保存替换原文」后才执行，避免静默丢原文。
+     */
+    override fun applyCorrectionToTranscript(sessionId: String) {
+        scope.launch {
+            val session = services.sessionStore.loadAll().firstOrNull { it.id == sessionId }
+            if (session == null) {
+                showToast("会议不存在")
+                return@launch
+            }
+            val ordered = session.segments.sortedBy { it.sequence }
+            var changed = false
+            val replacedSegments = ordered.map { segment ->
+                val corrected = segment.correctedText?.takeIf {
+                    it.isNotBlank() && it != segment.text
+                }
+                if (corrected != null) {
+                    changed = true
+                    segment.copy(text = corrected)
+                } else {
+                    segment
+                }
+            }
+            if (!changed) {
+                showToast("没有可替换原文的订正内容")
+                return@launch
+            }
+            val updated = session.copy(
+                segments = replacedSegments,
+                correctedText = replacedSegments.joinToString("\n") { it.text },
+                correctionState = CorrectionState.DONE,
+            )
+            runCatching { services.sessionStore.save(updated) }
+                .onFailure {
+                    showToast("保存替换失败：${it.message ?: "未知错误"}")
+                    return@launch
+                }
+            _state.update { s ->
+                s.copy(sessions = s.sessions.map { if (it.id == session.id) updated else it })
+            }
+            reloadSessions()
+            showToast("已用订正稿替换原文")
+        }
     }
 
     override fun exportTranscript(sessionId: String, format: String, includeTranslation: Boolean) {
@@ -728,7 +810,12 @@ class AppController(
         }
     }
 
-    override fun exportTranscriptToDocument(sessionId: String, format: String, includeTranslation: Boolean) {
+    override fun exportTranscriptToDocument(
+        sessionId: String,
+        format: String,
+        includeTranslation: Boolean,
+        overwriteExisting: Boolean,
+    ) {
         val session = _state.value.sessions.firstOrNull { it.id == sessionId }
         if (session == null) {
             showToast("会议不存在")
@@ -745,12 +832,24 @@ class AppController(
             ),
         )
         val fileName = TranscriptExport.fileName(session, exportFormat)
-        services.documentExportService.saveText(fileName, exportFormat.mimeType, content) { ok ->
-            showToast(if (ok) "已保存文档：$fileName" else "未保存文档（已取消或写入失败）")
+        services.documentExportService.saveText(
+            fileName,
+            exportFormat.mimeType,
+            content,
+            overwriteExisting,
+        ) { ok ->
+            showToast(
+                when {
+                    ok && overwriteExisting -> "已替换文档：$fileName"
+                    ok -> "已保存文档：$fileName"
+                    overwriteExisting -> "未替换文档（已取消或目标文件不可写）"
+                    else -> "未保存文档（已取消或写入失败）"
+                },
+            )
         }
     }
 
-    override fun exportRecordingToDocument(sessionId: String) {
+    override fun exportRecordingToDocument(sessionId: String, overwriteExisting: Boolean) {
         val session = _state.value.sessions.firstOrNull { it.id == sessionId }
         if (session == null || session.audioFileName == null) {
             showToast("这场会议没有录音")
@@ -763,8 +862,20 @@ class AppController(
         }
         val targetName = TranscriptExport.fileName(session, TranscriptExport.Format.SRT)
             .removeSuffix(".srt") + ".wav"
-        services.documentExportService.saveFile(targetName, "audio/wav", source) { ok ->
-            showToast(if (ok) "已保存录音：$targetName" else "未保存录音（已取消或写入失败）")
+        services.documentExportService.saveFile(
+            targetName,
+            "audio/wav",
+            source,
+            overwriteExisting,
+        ) { ok ->
+            showToast(
+                when {
+                    ok && overwriteExisting -> "已替换录音：$targetName"
+                    ok -> "已保存录音：$targetName"
+                    overwriteExisting -> "未替换录音（已取消或目标文件不可写）"
+                    else -> "未保存录音（已取消或写入失败）"
+                },
+            )
         }
     }
 

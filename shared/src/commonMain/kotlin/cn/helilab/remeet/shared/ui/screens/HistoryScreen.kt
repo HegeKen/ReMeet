@@ -240,6 +240,7 @@ private fun SessionDetailPane(
 ) {
     var confirmDelete by remember(session?.id) { mutableStateOf(false) }
     var exportRequest by remember(session?.id) { mutableStateOf<ExportRequest?>(null) }
+    var confirmApplyCorrection by remember(session?.id) { mutableStateOf(false) }
 
     if (session == null) {
         EmptyStateCard(
@@ -288,6 +289,7 @@ private fun SessionDetailPane(
                 session = session,
                 actions = actions,
                 onExport = { exportRequest = it },
+                onApplyCorrection = { confirmApplyCorrection = true },
                 onDelete = { confirmDelete = true },
             )
         }
@@ -341,6 +343,19 @@ private fun SessionDetailPane(
         onDismiss = { confirmDelete = false },
         confirmLabel = "删除",
         danger = true,
+    )
+
+    ConfirmDialog(
+        show = confirmApplyCorrection,
+        title = "保存替换原文",
+        message = "将用每段订正稿覆盖当前转写的正文，并写入应用内会议记录。" +
+            "替换后重启应用仍会显示订正后的正文；原来的原文不再保留，且无法撤销。是否继续？",
+        onConfirm = {
+            confirmApplyCorrection = false
+            actions.applyCorrectionToTranscript(session.id)
+        },
+        onDismiss = { confirmApplyCorrection = false },
+        confirmLabel = "保存并替换",
     )
 }
 
@@ -489,9 +504,14 @@ private fun ExportToolsCard(
     session: MeetingSession,
     actions: AppActions,
     onExport: (ExportRequest) -> Unit,
+    onApplyCorrection: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
+    val hasPendingCorrection = session.segments.any { segment ->
+        val corrected = segment.correctedText
+        !corrected.isNullOrBlank() && corrected != segment.text
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -505,7 +525,7 @@ private fun ExportToolsCard(
             color = scheme.onSurface,
         )
         Text(
-            text = "说明：导出方式可选择“另存为文档”（系统文件界面，保存到下载 / 云盘等）或“分享”。",
+            text = "说明：可选择“另存为新文档”或“保存替换已有文档”；要覆盖旧文件请用“保存替换”，分享沿用系统分享路径。",
             style = MiuixTheme.textStyles.footnote1,
             color = scheme.onSurfaceSecondary,
         )
@@ -533,6 +553,24 @@ private fun ExportToolsCard(
                 tone = ActionButtonTone.Primary,
             ) {
                 Text("订正记录", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+            }
+        }
+        if (hasPendingCorrection) {
+            Text(
+                text = "已生成订正稿。点下方按钮后，订正稿会写回应用内逐句正文并持久保存。",
+                style = MiuixTheme.textStyles.footnote1,
+                color = scheme.onSurfaceSecondary,
+            )
+            ActionButton(
+                onClick = onApplyCorrection,
+                modifier = Modifier.fillMaxWidth(),
+                tone = ActionButtonTone.Primary,
+            ) {
+                Text(
+                    "保存替换原文",
+                    color = ActionButtonTone.Primary.contentColor(),
+                    style = MiuixTheme.textStyles.button,
+                )
             }
         }
         ActionButton(
@@ -571,12 +609,14 @@ private fun ExportChoiceDialog(
     onDismiss: () -> Unit,
 ) {
     val title = if (request.isRecording) "导出会议录音" else "导出 ${request.format} 文稿"
+    val newLabel = if (request.isRecording) "另存为新文件…" else "另存为新文档…"
+    val replaceLabel = if (request.isRecording) "保存替换已有录音…" else "保存替换已有文档…"
     GlassDialog(
         onDismissRequest = onDismiss,
         show = true,
         backdrop = LocalGlassBackdrop.current,
         title = title,
-        summary = "选择导出方式。另存为文档会打开系统文件界面，可选择下载目录、网盘等位置；分享沿用原来的系统分享路径。",
+        summary = "选择导出方式。“另存为新文档”会新建文件；要覆盖旧文件请选择“保存替换”，在系统文件界面选中已有文档；“分享”沿用系统分享路径。",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassDialogButton(
@@ -591,7 +631,25 @@ private fun ExportChoiceDialog(
                 modifier = Modifier.fillMaxWidth(),
                 role = GlassDialogButtonRole.Primary,
             ) {
-                Text("另存为文档…", style = MiuixTheme.textStyles.button)
+                Text(newLabel, style = MiuixTheme.textStyles.button)
+            }
+            GlassDialogButton(
+                onClick = {
+                    if (request.isRecording) {
+                        actions.exportRecordingToDocument(session.id, overwriteExisting = true)
+                    } else {
+                        actions.exportTranscriptToDocument(
+                            session.id,
+                            request.format,
+                            includeTranslation = false,
+                            overwriteExisting = true,
+                        )
+                    }
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(replaceLabel, style = MiuixTheme.textStyles.button)
             }
             GlassDialogButton(
                 onClick = {

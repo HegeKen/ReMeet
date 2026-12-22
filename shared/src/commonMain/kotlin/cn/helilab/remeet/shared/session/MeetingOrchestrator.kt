@@ -275,12 +275,10 @@ class MeetingOrchestrator(
         pendingStop = null
         val leftoverDual = dualJob
         if (leftoverDual != null) {
-            leftoverDual.cancel()
-            try {
-                leftoverDual.join()
-            } catch (e: CancellationException) {
-                throw e
-            }
+            // 双常驻模式：Event.Stop 只把 flush 出的最后一段排入后台翻译协程，join 时该段
+            // 可能正处于 TRANSLATING。必须等后台翻译完成再收尾；立刻 cancel 会让末段永久
+            // 停在 PENDING（真机 14.7GB 内存的「双模型常驻」机型已复现）。
+            leftoverDual.join()
         }
         dualJob = null
         dualJobActive = false

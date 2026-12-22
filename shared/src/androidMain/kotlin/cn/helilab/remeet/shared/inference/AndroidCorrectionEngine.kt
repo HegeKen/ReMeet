@@ -1,6 +1,8 @@
 package cn.helilab.remeet.shared.inference
 
 import android.util.Log
+import cn.helilab.remeet.shared.export.CorrectionAlign
+import cn.helilab.remeet.shared.export.CorrectionPrompt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -16,7 +18,9 @@ import kotlinx.coroutines.withContext
  * 设计要点：
  *  - 独立 [Mutex] 与独立句柄，不和 [AndroidTranslationEngine] 共享状态；
  *  - 上下文与生成长度按输入规模动态设置，但上限受模型 nCtx 约束（由原生层裁剪）；
- *  - 提示词要求「只输出订正后的文本」，并强制保留时间轴编号行；
+ *  - 提示词要求「只输出订正后的文本」，强制保留时间轴编号行，并把「断句是否合理」列为必查项；
+ *  - Qwen3.8 默认开启 thinking，需用 `enable_thinking=false` 的空 think 前缀关闭，
+ *    否则思考链会耗尽 maxTokens，清洗后得到空文本（真机表现为「模型未返回文本」）；
  *  - Qwen3 系列会输出 `<think>...</think>` 思维链，必须在 [cleanCorrectionOutput] 中去掉；
  *  - 订正失败时抛出 [InferenceException]，由上层决定回退到原文。
  */
@@ -85,18 +89,70 @@ class AndroidCorrectionEngine(
                 // Qwen3.8-Distill 是推理模型：<think> 思维链也占用生成 token，
                 // 因此按输入长度的 ~3 倍预留，上限 4096（nCtx=8192，留足 prompt 空间）。
                 val maxTokens = maxOf(512, minOf(4096, trimmed.length * 3 + 256))
+                val startedAtMs = System.currentTimeMillis()
 
-                val raw: String = try {
-                    LlamaNative.generate(h, prompt, maxTokens)
+                val firstRaw: String = try {
+                    // 订正必须关闭 thinking：Qwen3.8 默认会先生成很长的思考链，
+                    // 实测 12 段（约 1400 token）会全部耗在 <think> 中，导致没有正文。
+                    LlamaNative.generate(h, prompt, maxTokens, disableThinking = true)
                 } catch (t: Throwable) {
                     throw InferenceException("订正推理异常：${t.message}", t)
                 }
-                val cleaned = cleanCorrectionOutput(raw)
+                var raw = firstRaw
+                var cleaned = cleanCorrectionOutput(raw)
+                Log.i(
+                    TAG,
+                    "订正推理完成：inputChars=${trimmed.length}, maxTokens=$maxTokens, " +
+                        "rawChars=${raw.length}, cleanedChars=${cleaned.length}, " +
+                        "hasThink=${raw.contains("<think>", ignoreCase = true)}, " +
+                        "elapsedMs=${System.currentTimeMillis() - startedAtMs}",
+                )
                 if (cleaned.isEmpty()) {
                     val detail = runCatching { LlamaNative.lastError() }.getOrDefault("").trim()
-                    throw InferenceException(
-                        if (detail.isNotEmpty()) "订正失败：$detail" else "订正失败：模型未返回文本",
+                    val message = when {
+                        detail.isNotEmpty() -> detail
+                        raw.contains("<think>", ignoreCase = true) ->
+                            "模型只输出了思考过程，未返回订正文本"
+                        raw.isBlank() -> "模型未返回文本"
+                        else -> "模型返回的内容清洗后为空"
+                    }
+                    Log.w(
+                        TAG,
+                        "订正无可用文本：rawBlank=${raw.isBlank()}, " +
+                            "hasThink=${raw.contains("<think>", ignoreCase = true)}",
                     )
+                    throw InferenceException(message)
+                }
+                var validation = CorrectionAlign.validate(cleaned, trimmed)
+                if (!validation.complete) {
+                    Log.w(
+                        TAG,
+                        "订正结构校验失败：missing=${validation.missingIndexes}, " +
+                            "mismatchedTimestamps=${validation.mismatchedTimestamps}, " +
+                            "duplicates=${validation.duplicateIndexes}",
+                    )
+                    // 模型可能把两行合并，导致漏行/时间轴错位。绝不能写回错位结果。
+                    // 用第一阶段的初审意见做一次导向重试（不携带上一轮错误的编号结构）。
+                    val review = CorrectionAlign.extractReview(raw).orEmpty()
+                    val retryPrompt = CorrectionPrompt.buildGuided(trimmed, review)
+                    raw = try {
+                        LlamaNative.generate(h, retryPrompt, maxTokens, disableThinking = true)
+                    } catch (t: Throwable) {
+                        throw InferenceException("订正导向重试推理异常：${t.message}", t)
+                    }
+                    cleaned = cleanCorrectionOutput(raw)
+                    validation = CorrectionAlign.validate(cleaned, trimmed)
+                    Log.i(
+                        TAG,
+                        "订正导向重试完成：rawChars=${raw.length}, cleanedChars=${cleaned.length}, " +
+                            "complete=${validation.complete}, missing=${validation.missingIndexes}, " +
+                            "mismatchedTimestamps=${validation.mismatchedTimestamps}, " +
+                            "duplicates=${validation.duplicateIndexes}, " +
+                            "elapsedMs=${System.currentTimeMillis() - startedAtMs}",
+                    )
+                }
+                if (!validation.complete) {
+                    throw InferenceException(validationFailureMessage(validation))
                 }
                 cleaned
             }
@@ -128,21 +184,10 @@ class AndroidCorrectionEngine(
          *
          * 输入按「编号行」组织，要求模型逐行订正并保留编号，便于上层按行对齐回写
          * [cn.helilab.remeet.shared.domain.TranscriptSegment.correctedText]；同时明确禁止改写语义、
-         * 禁止翻译、禁止补充事实，尽量降低通用 LLM 的幻觉风险。
+         * 禁止翻译、禁止补充事实，并把「标点与断句是否合理」列为必查项。
          */
         fun buildCorrectionPrompt(transcript: String): String =
-            "You are a meticulous meeting-transcript proofreader. " +
-                "The text below is a Chinese automatic-speech-recognition transcript of a meeting, " +
-                "with each speech segment on a line prefixed by its index and timestamp " +
-                "(e.g. \"1 [00:00:03] text\").\n" +
-                "Correct ONLY obvious ASR errors: wrong homophones, missing/incorrect punctuation, " +
-                "obvious word-boundary mistakes, and repeated filler words. " +
-                "STRICT RULES: keep the original meaning and wording as close as possible; " +
-                "do NOT translate, summarize, reorder, add facts, or drop content; " +
-                "keep the SAME number of lines and the SAME index+timestamp prefix on every line; " +
-                "never output explanations, notes, or markdown.\n" +
-                "Output ONLY the corrected transcript lines.\n\n" +
-                transcript.trim()
+            CorrectionPrompt.build(transcript)
 
         /**
          * 清洗模型输出：
@@ -150,63 +195,25 @@ class AndroidCorrectionEngine(
          *  - 去掉常见 chat 结束标记与代码围栏；
          *  - 去掉首尾空白。
          */
-        fun cleanCorrectionOutput(raw: String): String {
-            var s = raw.trim()
-            // 闭合思维链
-            s = s.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
-            // 未闭合思维链：从 <think> 起全部丢弃
-            val openIdx = s.indexOf("<think>", ignoreCase = true)
-            if (openIdx >= 0) s = s.substring(0, openIdx)
-            // 结束标记 / 角色标记
-            s = s.replace(Regex("<\\|im_end\\|>|<\\|im_start\\|>|<\\|endoftext\\|>|<\\|eot_id\\|>"), "")
-            // 代码围栏
-            if (s.startsWith("```")) {
-                s = s.lines()
-                    .drop(1)
-                    .dropLastWhile { it.trim() == "```" }
-                    .joinToString("\n")
+        fun cleanCorrectionOutput(raw: String): String = CorrectionAlign.clean(raw)
+
+        /** 把校验失败细节带进 Toast（不漏出整篇文稿），便于用户知道为什么没有写回。 */
+        fun validationFailureMessage(validation: CorrectionAlign.Validation): String {
+            val problems = ArrayList<String>()
+            if (validation.missingIndexes.isNotEmpty()) {
+                problems.add("缺少第 ${validation.missingIndexes.take(8).joinToString("、")} 行")
             }
-            return s.trim()
+            if (validation.mismatchedTimestamps.isNotEmpty()) {
+                problems.add("第 ${validation.mismatchedTimestamps.take(8).joinToString("、")} 行的 [时间] 与原文不一致")
+            }
+            if (validation.duplicateIndexes.isNotEmpty()) {
+                problems.add("第 ${validation.duplicateIndexes.take(8).joinToString("、")} 行重复")
+            }
+            return "模型返回的订正稿不完整（${problems.joinToString("；")}），未写入会议记录"
         }
 
-        /**
-         * 把整篇订正文稿按行对齐回各片段。
-         *
-         * 模型可能没有严格保持行数：这里按「索引前缀」匹配，匹配不到则按行序回退，
-         * 仍失败则该片段保留原文（返回 null）。
-         */
-        fun alignCorrectedLines(raw: String, size: Int): List<String?> {
-            val cleaned = cleanCorrectionOutput(raw)
-            val lines = cleaned.lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toList()
-            val result = arrayOfNulls<String>(size)
-            val byIndex = HashMap<Int, String>()
-            val plain = ArrayList<String>()
-            val prefixRegex = Regex("^(\\d+)\\s*[\\[(]?\\s*\\d{1,2}:\\d{2}(?::\\d{2})?[\\])]?\\s*(.*)$")
-            for (line in lines) {
-                val match = prefixRegex.matchEntire(line)
-                if (match != null) {
-                    val idx = match.groupValues[1].toIntOrNull()
-                    val body = match.groupValues[2].trim()
-                    if (idx != null && idx in 1..size && body.isNotEmpty()) {
-                        byIndex[idx] = body
-                        continue
-                    }
-                }
-                plain.add(line)
-            }
-            var plainCursor = 0
-            for (i in 1..size) {
-                val body = byIndex[i]
-                if (body != null) {
-                    result[i - 1] = body
-                } else if (plainCursor < plain.size) {
-                    result[i - 1] = plain[plainCursor++]
-                }
-            }
-            return result.toList()
-        }
+        /** 兼容旧调用：真正写回前必须用 [CorrectionAlign.validate] 校验编号和时间轴完整性。 */
+        fun alignCorrectedLines(raw: String, size: Int): List<String?> =
+            CorrectionAlign.align(raw, size)
     }
 }

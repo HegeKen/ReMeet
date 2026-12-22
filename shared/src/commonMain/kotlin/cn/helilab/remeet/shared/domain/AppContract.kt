@@ -106,14 +106,27 @@ interface AppActions {
     // ---- 订正与导出 ----
     /** 手动对一场已结束的会议重新执行订正（自动订正失败时也可重试）。 */
     fun correctSession(sessionId: String)
+    /**
+     * 用已生成的订正稿替换应用内逐句正文并持久化（保存替换原文）。
+     * 替换后 `text` 变为订正内容，重启仍保持；原 ASR 文本不再保留。
+     */
+    fun applyCorrectionToTranscript(sessionId: String)
     /** 导出转写内容（SRT / VTT / TXT）到应用外部私有目录，并走系统分享路径。 */
     fun exportTranscript(sessionId: String, format: String, includeTranslation: Boolean = false)
-    /** 通过系统文档选择器（SAF）把转写内容另存为用户选择的文档。 */
-    fun exportTranscriptToDocument(sessionId: String, format: String, includeTranslation: Boolean = false)
+    /**
+     * 通过系统文档选择器（SAF）导出转写内容。
+     * [overwriteExisting] = true 时选择已有文档并覆盖写入（而不是生成 “(1)” 副本）。
+     */
+    fun exportTranscriptToDocument(
+        sessionId: String,
+        format: String,
+        includeTranslation: Boolean = false,
+        overwriteExisting: Boolean = false,
+    )
     /** 导出会议录音 WAV 到应用外部私有目录，并走系统分享路径。 */
     fun exportRecording(sessionId: String)
-    /** 通过系统文档选择器（SAF）把会议录音另存为用户选择的文件。 */
-    fun exportRecordingToDocument(sessionId: String)
+    /** 通过系统文档选择器（SAF）导出会议录音；[overwriteExisting] 选择已有文件并覆盖。 */
+    fun exportRecordingToDocument(sessionId: String, overwriteExisting: Boolean = false)
 
     // ---- 历史回放 ----
     /** 播放 / 暂停 / 从进度继续播放某场会议的录音。 */

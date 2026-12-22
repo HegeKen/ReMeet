@@ -51,8 +51,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * SAF「另存为文档」（ACTION_CREATE_DOCUMENT）：历史页导出会议记录 / 录音时使用。
-     * 返回的 content:// URI 交给 AndroidDocumentExportService 写入。
+     * SAF 文档导出：ACTION_CREATE_DOCUMENT（新建）或 ACTION_OPEN_DOCUMENT（保存替换已有文档）。
+     * 两个 action 都由同一个 StartActivityForResult 启动器接收，返回的 content:// URI
+     * 交给 AndroidDocumentExportService 写入。
      */
     private val createDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import cn.helilab.remeet.shared.domain.AppActions
 import cn.helilab.remeet.shared.domain.AppScreen
 import cn.helilab.remeet.shared.domain.AppUiState
+import cn.helilab.remeet.shared.domain.EngineMode
 import cn.helilab.remeet.shared.domain.MeetingUiState
 import cn.helilab.remeet.shared.domain.SessionPhase
 import cn.helilab.remeet.shared.domain.SupportedLanguages
@@ -202,7 +203,10 @@ private fun StatusHeader(meeting: MeetingUiState, state: AppUiState) {
                     dot = pill.dot,
                 )
             }
-            TagPill(text = engineModeDisplayName(meeting.engineMode))
+            // 编排器只有在 start() 之后才会有 engineMode；空闲时沿用就绪检查算出的部署形态，
+            // 否则重启后一直显示「检测中」。
+            val engineMode = if (meeting.engineMode == EngineMode.UNKNOWN) state.readiness.engineMode else meeting.engineMode
+            TagPill(text = engineModeDisplayName(engineMode))
             Spacer(Modifier.weight(1f))
             Text(
                 text = elapsed,

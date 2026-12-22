@@ -11,6 +11,7 @@ import cn.helilab.remeet.shared.inference.AsrResult
 import cn.helilab.remeet.shared.inference.ModelSpec
 import cn.helilab.remeet.shared.inference.TranslationEngine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -41,11 +42,14 @@ class MeetingOrchestratorTest {
         override suspend fun release() { loaded = false }
     }
 
-    private class FakeMt : TranslationEngine {
+    private class FakeMt(var delayMs: Long = 0) : TranslationEngine {
         private var loaded = false
         override val isLoaded: Boolean get() = loaded
         override suspend fun load(model: ModelSpec) { loaded = true }
-        override suspend fun translate(text: String, targetLang: String): String = "hello translation"
+        override suspend fun translate(text: String, targetLang: String): String {
+            if (delayMs > 0) delay(delayMs)
+            return "hello translation"
+        }
         override suspend fun release() { loaded = false }
     }
 
@@ -157,6 +161,32 @@ class MeetingOrchestratorTest {
         assertEquals(5_000L, finished.endedAtMs)
         assertTrue(finished.segments.isNotEmpty())
         assertEquals(SessionPhase.IDLE, orchestrator.state.value.phase)
+
+        orchestrator.releaseAll()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun stopTranslatesFinalFlushedSegmentInCoResidentMode() = runTest {
+        val asr = FakeAsr("下面，请各位发表意见。")
+        // 翻译需要真实耗时，模拟真机上 stop 与双常驻后台翻译协程的竞态窗口。
+        val orchestrator = fixture(this, coResident = true, asr = asr, mt = FakeMt(delayMs = 1_000))
+        orchestrator.start(session(), asrSpec, mtSpec, AppSettings(translationEnabled = true))
+        advanceUntilIdle()
+
+        // 只喂语音帧、不喂静音帧：最后一块要等 stop 的 chunker.flush 才会产生并进入翻译队列。
+        speechFrames().forEach { orchestrator.onAudioFrame(it) }
+        advanceUntilIdle()
+        assertTrue(orchestrator.state.value.segments.isEmpty(), "未到切分点前不应产生段")
+
+        val finished = orchestrator.stop()
+        advanceUntilIdle()
+
+        assertNotNull(finished)
+        val last = finished.segments.last()
+        assertEquals("下面，请各位发表意见。", last.text)
+        assertEquals(TranslationState.DONE, last.translationState)
+        assertEquals("hello translation", last.translation)
 
         orchestrator.releaseAll()
         advanceUntilIdle()

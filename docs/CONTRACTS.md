@@ -100,7 +100,7 @@ class MeetingOrchestrator(
 - `AndroidSessionStore : SessionStore`、`AndroidSettingsStore : SettingsStore`（JSON 文件）
 - `AndroidDeviceProfileProvider : DeviceProfileProvider`
 - `AndroidWavRecordingStore : AudioRecordingStore`（PCM → WAV 落盘；`saveImported` 将导入 PCM 写成 `<sessionId>.wav`）
-- `AndroidDocumentExportService : DocumentExportService`（SAF `ACTION_CREATE_DOCUMENT` 另存为文档，文本 / WAV）
+- `AndroidDocumentExportService : DocumentExportService`（SAF `ACTION_CREATE_DOCUMENT` 新建文档 / `ACTION_OPEN_DOCUMENT` 保存替换已有文档，文本 / WAV；覆盖用 `"wt"` 截断写入）
 - `AndroidAudioImportService : AudioImportService`（SAF `ACTION_OPEN_DOCUMENT` → MediaExtractor / MediaCodec → 16 kHz 单声道 PCM16）
 - `AndroidAudioPlaybackService : AudioPlaybackService`（MediaPlayer 回放历史 WAV）
 - `AndroidAsrEngine : AsrEngine`（调用 `TranscribeNative`）、`AndroidTranslationEngine : TranslationEngine`（调用 `LlamaNative`）

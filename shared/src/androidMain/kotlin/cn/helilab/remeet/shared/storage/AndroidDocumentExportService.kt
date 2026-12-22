@@ -17,6 +17,7 @@ import java.io.OutputStream
  * Android Storage Access Framework 导出实现（Android Developers「文档提供程序」指南）：
  *
  *   1. 用 `Intent.ACTION_CREATE_DOCUMENT` + `EXTRA_TITLE` / MIME 打开系统「另存为」界面；
+ *      或者用 `Intent.ACTION_OPEN_DOCUMENT` 选择已有文档进行覆盖（「保存替换」）；
  *   2. 用户在系统 DocumentsUI 中选择保存位置（云盘、下载、SD 卡等）；
  *   3. Activity 通过 ActivityResult 返回 `content://` URI；
  *   4. 本服务用 `ContentResolver.openOutputStream(uri)` 写入文本或复制录音。
@@ -64,20 +65,23 @@ class AndroidDocumentExportService(
         suggestedName: String,
         mimeType: String,
         content: String,
+        overwriteExisting: Boolean,
         onResult: (Boolean) -> Unit,
-    ): Boolean = launch(suggestedName, mimeType, Payload.Text(content), onResult)
+    ): Boolean = launch(suggestedName, mimeType, Payload.Text(content), overwriteExisting, onResult)
 
     override fun saveFile(
         suggestedName: String,
         mimeType: String,
         sourcePath: String,
+        overwriteExisting: Boolean,
         onResult: (Boolean) -> Unit,
-    ): Boolean = launch(suggestedName, mimeType, Payload.File(sourcePath), onResult)
+    ): Boolean = launch(suggestedName, mimeType, Payload.File(sourcePath), overwriteExisting, onResult)
 
     private fun launch(
         suggestedName: String,
         mimeType: String,
         payload: Payload,
+        overwriteExisting: Boolean,
         onResult: (Boolean) -> Unit,
     ): Boolean {
         val launchActivity = launcher
@@ -92,10 +96,14 @@ class AndroidDocumentExportService(
             return false
         }
         pending = PendingRequest(payload, onResult)
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        // ACTION_CREATE_DOCUMENT 不允许覆盖同名文件：DocumentsUI 会自动生成 “name (1).ext”。
+        // 需要替换旧文档时必须用 ACTION_OPEN_DOCUMENT 选择已有 URI，再以截断模式写入。
+        val intent = Intent(
+            if (overwriteExisting) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT,
+        ).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mimeType.ifBlank { "application/octet-stream" }
-            putExtra(Intent.EXTRA_TITLE, suggestedName)
+            if (!overwriteExisting) putExtra(Intent.EXTRA_TITLE, suggestedName)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }
         return try {
@@ -129,12 +137,10 @@ class AndroidDocumentExportService(
     }
 
     private fun writeTo(uri: Uri, payload: Payload): Boolean {
-        val output: OutputStream = appContext.contentResolver.openOutputStream(uri, "wt")
-            ?: appContext.contentResolver.openOutputStream(uri, "w")
-            ?: run {
-                Log.w(TAG, "无法打开输出流：$uri")
-                return false
-            }
+        val output: OutputStream = openTruncating(uri) ?: run {
+            Log.w(TAG, "无法打开输出流：$uri")
+            return false
+        }
         return try {
             output.use { out ->
                 when (payload) {
@@ -154,6 +160,24 @@ class AndroidDocumentExportService(
         } catch (t: Throwable) {
             Log.w(TAG, "写入文档失败：$uri", t)
             false
+        }
+    }
+
+    /**
+     * 优先使用 "wt"（write + truncate）覆盖写入；部分 DocumentProvider 不支持 "wt"，再回退 "w"。
+     * 注意：不能只判断 "wt" 的返回值——某些 provider 会直接抛异常，所以这里必须捕获后回退。
+     */
+    private fun openTruncating(uri: Uri): OutputStream? {
+        try {
+            appContext.contentResolver.openOutputStream(uri, "wt")?.let { return it }
+        } catch (t: Throwable) {
+            Log.w(TAG, "以 wt 模式打开输出流失败，尝试 w：$uri", t)
+        }
+        return try {
+            appContext.contentResolver.openOutputStream(uri, "w")
+        } catch (t: Throwable) {
+            Log.w(TAG, "以 w 模式打开输出流失败：$uri", t)
+            null
         }
     }
 

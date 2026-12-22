@@ -314,7 +314,7 @@ interface PlatformServices {
     val deviceProfileProvider: DeviceProfileProvider   // suspend fun snapshot(): DeviceProfile
     val audioRecordingStore: AudioRecordingStore        // 会议 PCM → WAV 落盘 + 导入 PCM 写 WAV
     val fileExportService: FileExportService            // 导出 SRT/VTT/TXT/WAV + 系统分享
-    val documentExportService: DocumentExportService    // SAF ACTION_CREATE_DOCUMENT 另存为文档
+    val documentExportService: DocumentExportService    // SAF 新建文档 / 保存替换已有文档
     val audioImportService: AudioImportService          // SAF ACTION_OPEN_DOCUMENT → 解码 PCM16
     val audioPlaybackService: AudioPlaybackService      // 历史录音 MediaPlayer 回放
     val clock: () -> Long
@@ -327,7 +327,7 @@ interface PlatformServices {
 
 #### 会议记录订正与导出（扩展）
 
-- `AndroidDocumentExportService`：SAF 导出 —— `Intent.ACTION_CREATE_DOCUMENT` 打开系统「另存为」界面（`EXTRA_TITLE` + MIME），ActivityResult 返回 `content://` URI 后由 `ContentResolver.openOutputStream` 写入文本 / 复制 WAV；同一时刻只允许一个待处理请求。`MainActivity` 通过 `attachLauncher` 注入 `ActivityResultLauncher`，与 `AndroidFileExportService` 的分享路径并存。
+- `AndroidDocumentExportService`：SAF 导出 —— `Intent.ACTION_CREATE_DOCUMENT` 新建文档（`EXTRA_TITLE` + MIME）或 `Intent.ACTION_OPEN_DOCUMENT` 选中已有文档做「保存替换」（`overwriteExisting=true`）；ActivityResult 返回 `content://` URI 后由 `ContentResolver.openOutputStream(uri, "wt")` 截断写入文本 / 复制 WAV（wt 抛错/返回 null 时回退 w）。这样不会让 DocumentsUI 在覆盖场景下偷偷生成 “(1)” 副本。同一时刻只允许一个待处理请求。`MainActivity` 通过同一个 `attachLauncher` 注入 `ActivityResultLauncher`，与 `AndroidFileExportService` 的分享路径并存。
 - `AndroidAudioImportService`：SAF 导入 —— `ACTION_OPEN_DOCUMENT` + `audio/*`，`MediaExtractor` 选音轨、`MediaCodec` 同步解码；支持 16-bit / float / 8-bit 输出，多声道下混 + 线性重采样到 16 kHz 单声道，返回 `PickedAudio(displayName, pcm, durationMs)`。
 - `AndroidAudioPlaybackService`：MediaPlayer 播放 `files/recordings/<sessionId>.wav`，`StateFlow<AudioPlaybackState>` 暴露 isPlaying / position / duration；150 ms 位置轮询，支持 pause / resume / seekTo / stop。
 - `AppController.importMeeting()` → `beginImport()`：用 `buildSessionLaunch` 复用就绪校验与模型规格；导入 PCM `saveImported` 写成 `<sessionId>.wav`，`orchestrator.start` 后按 25 秒音频窗口喂帧，每窗口后 `orchestrator.syncFrames()`（新增的 `Event.Sync` 背压屏障）等待 ASR 追平；完成后按正常 `stopMeeting()` 落盘并触发订正。`AppUiState.importing/importName/importDurationMs` 驱动会议页「导入转写中」进度。
@@ -338,7 +338,8 @@ interface PlatformServices {
 
 - **会议命名**：`domain/MeetingNaming.kt` 用 `startedAtMs + PlatformServices.utcOffsetMinutes(startedAtMs)` 生成本地时间标题 `yyyy-MM-dd HH:mm`（修复旧 `formatDateTime` 按 UTC 显示差 8 小时的问题）；`AppController` 在初始化 / `reloadSessions` 时把旧标题（"会议 01"、导入文件名）统一改为日期-时间；`TranscriptExport.fileName` 仅使用该标题（`:` 替换为 `_`，不再追加 session id）作为导出文件名。
 
-- `inference/CorrectionEngine.kt`：`CorrectionEngine` 抽象；`AndroidCorrectionEngine` 复用 `LlamaNative`（`libremeet_mt.so`）加载 Qwen3.8-4B-Distill（qwen35 架构），会议结束后按需加载、独立句柄、串行执行（`AppController.correctionMutex`）。提示词要求逐行保留编号+时间轴，输出清洗去除 `<think>` 思维链；`export/CorrectionAlign.kt` 按编号/行序对齐回各 `TranscriptSegment.correctedText`，失败保留原文。
+- `inference/CorrectionEngine.kt`：`CorrectionEngine` 抽象；`AndroidCorrectionEngine` 复用 `LlamaNative`（`libremeet_mt.so`）加载 Qwen3.8-4B-Distill（qwen35 架构），会议结束后按需加载、独立句柄、串行执行（`AppController.correctionMutex`）。`export/CorrectionPrompt.kt` 采用两步式提示：先输出 `<问题>` 清单核查文字、标点与断句是否合理（含相邻行接续句的句末标点、过长句补断、误断句合并），再在 `<订正>` 中输出等量编号行；`LlamaNative.generate(disableThinking=true)` 在 Qwen3.8 模板的 assistant 起始标记后插入空 `<think></think>` 块（等价 `enable_thinking=false`），避免思考链耗尽 `maxTokens` 后清洗为空。输出清洗只从 `<订正>` 块取最终稿；`export/CorrectionAlign.validate` 校验每个原始编号和 `[时间]` 是否完整一致（`align` 仅保留作纯文本兜底），不完整时用 `<问题>` 初审意见做一次导向重试，仍不合格则按失败处理并保留原文。应用启动时会把上次进程中断遗留的 `CorrectionState.RUNNING` 恢复为可重试的 `FAILED`。
+- **保存替换原文**：历史详情页在存在订正稿时提供 `AppActions.applyCorrectionToTranscript`。二次确认后把每段 `TranscriptSegment.correctedText` 写入 `text`（各段保持 `sequence` 顺序）并 `sessionStore.save` 到 `sessions.json`，之后重启仍为订正后的正文；原 ASR 原文不再保留。只是执行订正时，结果仍只写 `correctedText`，UI 以「订正：…」对照显示，两者是不同层级。
 - `model/ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M`：订正模型目录项，下载/校验/侧载复用现有 `ModelStore`；`MemoryPolicy.canRunCorrection` 判断内存是否足够。
 - `export/TranscriptExport.kt`：纯 Kotlin 的 SRT / WebVTT / TXT 生成，时间轴相对会议开始，默认使用订正文本，可选含译文。
 - `AndroidWavRecordingStore`：采集帧回调同步落盘 16 kHz/mono/PCM16 WAV（`.part` → `finish()` 回填 44 字节头 → 正式文件），设置页可关闭。

@@ -122,7 +122,12 @@ object LlamaNative {
         flashAttn: Boolean,
     ): Long
 
-    private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int): String
+    private external fun nativeGenerate(
+        handle: Long,
+        prompt: String,
+        maxTokens: Int,
+        disableThinking: Boolean,
+    ): String
 
     private external fun nativeRelease(handle: Long)
 
@@ -160,11 +165,16 @@ object LlamaNative {
      * Runs one greedy chat completion for a single user [prompt] (chat template applied by the
      * native side when the model ships one). Returns the generated text or "" on failure.
      */
-    fun generate(handle: Long, prompt: String, maxTokens: Int): String {
+    fun generate(
+        handle: Long,
+        prompt: String,
+        maxTokens: Int,
+        disableThinking: Boolean = false,
+    ): String {
         if (!loaded) return ""
         if (handle <= 0L) return ""
         return try {
-            nativeGenerate(handle, prompt, maxTokens)
+            nativeGenerate(handle, prompt, maxTokens, disableThinking)
         } catch (_: Throwable) {
             ""
         }

@@ -347,7 +347,8 @@ Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeLoadModel(
 
 JNIEXPORT jstring JNICALL
 Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeGenerate(
-        JNIEnv * env, jobject /*thiz*/, jlong jhandle, jstring jprompt, jint jmax_tokens) {
+        JNIEnv * env, jobject /*thiz*/, jlong jhandle, jstring jprompt, jint jmax_tokens,
+        jboolean jdisable_thinking) {
     clear_error();
     try {
         MtHandle * h = handle_from_jlong(jhandle);
@@ -386,6 +387,20 @@ Java_cn_helilab_remeet_shared_inference_LlamaNative_nativeGenerate(
         }
         if (formatted.empty()) {
             formatted = prompt;
+        }
+        // Qwen3.8 的官方模板默认 enable_thinking=true。旧的 llama_chat_apply_template
+        // 不支持 chat_template_kwargs，无法传 enable_thinking=false；因此在 assistant 起始
+        // 标记后插入空的 think 块，等价于官方模板关闭 thinking 的输出形状。
+        // 若不关闭，推理模型的 <think> 会耗尽 max_tokens，清洗后只剩空文本。
+        if (jdisable_thinking) {
+            const bool thinking_template =
+                    tmpl && std::strstr(tmpl, "enable_thinking") != nullptr;
+            const std::string assistant_prefix = "<|im_start|>assistant\n";
+            if (thinking_template && formatted.size() >= assistant_prefix.size() &&
+                formatted.compare(formatted.size() - assistant_prefix.size(),
+                                  assistant_prefix.size(), assistant_prefix) == 0) {
+                formatted += "<think>\n\n</think>\n\n";
+            }
         }
 
         // ---- 2. Tokenize ---------------------------------------------------
