@@ -100,6 +100,66 @@ class MemoryPolicyTest {
     }
 
     // ---------------------------------------------------------------------
+    // resolveTranslationModel（按已安装模型回退）
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun resolveTranslationModelFallsBackToInstalled18BWhenAutoPrefers7B() {
+        val tablet11Gb = tablet12Gb.copy(totalRamMb = 11_008, availRamMb = 6_000)
+        val installed = setOf(ModelCatalog.MT_1_8B_Q4_K_M.id)
+
+        // 11GB 平板 AUTO 推荐 7B，但只装了 1.8B：应识别并可用 1.8B。
+        assertEquals(
+            ModelCatalog.MT_1_8B_Q4_K_M,
+            MemoryPolicy.resolveTranslationModel(tablet11Gb, TranslationModelPreference.AUTO) {
+                it.id in installed
+            },
+        )
+    }
+
+    @Test
+    fun resolveTranslationModelHonorsPreferredInstalledModel() {
+        val installedBoth = setOf(
+            ModelCatalog.MT_7B_Q4_K_M.id,
+            ModelCatalog.MT_1_8B_Q4_K_M.id,
+        )
+        val tablet11Gb = tablet12Gb.copy(totalRamMb = 11_008, availRamMb = 6_000)
+
+        // 都装了：AUTO 在 11GB 上仍优先 7B。
+        assertEquals(
+            ModelCatalog.MT_7B_Q4_K_M,
+            MemoryPolicy.resolveTranslationModel(tablet11Gb, TranslationModelPreference.AUTO) {
+                it.id in installedBoth
+            },
+        )
+        // 用户显式选 1.8B：优先 1.8B。
+        assertEquals(
+            ModelCatalog.MT_1_8B_Q4_K_M,
+            MemoryPolicy.resolveTranslationModel(tablet11Gb, TranslationModelPreference.MT_1_8B) {
+                it.id in installedBoth
+            },
+        )
+    }
+
+    @Test
+    fun resolveTranslationModelReturnsNullWhenNoneInstalledOrUnsupported() {
+        val tablet11Gb = tablet12Gb.copy(totalRamMb = 11_008, availRamMb = 6_000)
+
+        // 一个都没装 → null（UI 才能显示“未安装”）
+        assertEquals(
+            null,
+            MemoryPolicy.resolveTranslationModel(tablet11Gb, TranslationModelPreference.AUTO) { false },
+        )
+        // 6GB 设备只装 7B（minRam 8192 不满足）→ 不可用
+        assertEquals(
+            null,
+            MemoryPolicy.resolveTranslationModel(phone6Gb, TranslationModelPreference.AUTO) {
+                it.id == ModelCatalog.MT_7B_Q4_K_M.id
+            },
+        )
+    }
+
+    // ---------------------------------------------------------------------
     // recommendedAsrModel
     // ---------------------------------------------------------------------
 

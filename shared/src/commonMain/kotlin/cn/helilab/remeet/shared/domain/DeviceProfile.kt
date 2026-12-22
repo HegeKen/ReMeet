@@ -64,6 +64,29 @@ object MemoryPolicy {
             else ModelCatalog.MT_1_8B_Q4_K_M
     }
 
+    /**
+     * 实际使用的翻译模型：优先「偏好 + 内存推荐」的模型，其次回退到任何**已安装且内存可承载**
+     * 的翻译模型（1.8B 优先，其次 7B）。
+     *
+     * 例：11 GB 平板 AUTO 推荐 Hy-MT3-7B，但用户只装了 1.8B —— 仍应识别并可用 1.8B，
+     * 而不是把翻译判成「未安装」。
+     *
+     * @param isInstalled 判断某个模型文件是否已安装（由 ModelStore 提供）
+     * @return 实际可用的模型；没有任何已安装的可用翻译模型时返回 null
+     */
+    fun resolveTranslationModel(
+        profile: DeviceProfile,
+        preference: TranslationModelPreference,
+        isInstalled: (ModelDescriptor) -> Boolean,
+    ): ModelDescriptor? {
+        val preferred = recommendedTranslationModel(profile, preference)
+        if (profile.totalRamMb >= preferred.minRamMb && isInstalled(preferred)) return preferred
+        // 偏好模型未安装 / 无法承载：按内存占用从低到高回退（1.8B 对内存最友好，其次 7B）。
+        return listOf(ModelCatalog.MT_1_8B_Q4_K_M, ModelCatalog.MT_7B_Q4_K_M)
+            .filter { it.id != preferred.id }
+            .firstOrNull { it.minRamMb <= profile.totalRamMb && isInstalled(it) }
+    }
+
     /** 按设备内存与偏好选择 ASR 量化版本。 */
     fun recommendedAsrModel(profile: DeviceProfile, preferredQuantization: String): ModelDescriptor {
         val preferred = ModelCatalog.asrByQuantization(preferredQuantization)

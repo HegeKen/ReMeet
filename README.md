@@ -18,7 +18,7 @@
 | 本地翻译 | Hy-MT3-7B / 1.8B GGUF 经 `libremeet_mt.so`（llama.cpp JNI）运行，支持 14 种目标语言（英/简中/繁中/日/韩/法/德/西/俄/葡/意/阿/泰/越） |
 | 确定性模型切换 | 手机端 7B 翻译模型无法与 ASR 同时常驻：`ModelLifecycleManager` 执行「释放 ASR → 加载 MT → 批量翻译 → 释放 MT → 重载 ASR」，翻译窗口期间 PCM 持续缓冲，恢复后补转写**不丢句** |
 | 平板双模型常驻 | 总内存 ≥ 12 GB 且可用内存满足 `availMem ≥ MT 大小 × 1.6 + 500 MB` 时双模型同时常驻，ASR 不暂停，翻译延迟显著降低 |
-| 低内存回退 | 总内存 < 7 GB（如 6 GB 机型）自动选用 Hy-MT3-1.8B；`onTrimMemory` 映射为内存压力级别，主动释放翻译引擎并暂停自动翻译 |
+| 低内存回退 | 总内存 < 7 GB（如 6 GB 机型）自动选用 Hy-MT3-1.8B；若按偏好 / 内存推荐的翻译模型未安装、但另有已安装且内存可承载的翻译模型，会自动回退使用（1.8B 优先），不再误报「未安装」；`onTrimMemory` 映射为内存压力级别，主动释放翻译引擎并暂停自动翻译 |
 | 自适应 UI | Compact 手机：玻璃顶栏 + 底部 `GlassNavigationBar` + 单列卡片；Expanded 平板：可折叠 `GlassNavigationRail` + 40% 原文 / 60% 译文双栏；模型页为平板侧栏总览 + 双列模型网格 |
 | Glass UI | MIUIX 0.9.5-rc06 Glass 组件：`GlassTopAppBar` / `GlassNavigationBar` / `GlassNavigationRail` / `GlassScrollableTabRow` / `GlassSegmentedTabRow` / `GlassDialog` / `GlassIconButton` / `GlassTextField`，卡片与按钮由 `glassPanel` 背景采样生成真实模糊；API < 33 自动退化为不透明填充 |
 | 会议录音导入 | 会议页「开始会议」后的「导入」按钮：系统文档选择器（SAF）选 WAV / MP3 / M4A / OGG / FLAC → `MediaExtractor` + `MediaCodec` 解码 → 16 kHz 单声道 → 复用 VAD / ASR / 翻译链路生成会议记录 |

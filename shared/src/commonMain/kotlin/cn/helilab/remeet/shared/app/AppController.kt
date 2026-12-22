@@ -202,9 +202,15 @@ class AppController(
     private fun recomputeReadiness() {
         val s = _state.value
         val asr = MemoryPolicy.recommendedAsrModel(profile, settings.asrQuantization)
-        val mt = MemoryPolicy.recommendedTranslationModel(profile, settings.translationPreference)
+        val preferredMt = MemoryPolicy.recommendedTranslationModel(profile, settings.translationPreference)
+        // 以「实际安装可用」为准：11GB 平板 AUTO 推荐 7B，但仅装 1.8B 时应回退到 1.8B 并可用。
+        // 只有一个已安装且内存可承载的翻译模型时才显示「未安装」。
+        val effectiveMt = MemoryPolicy.resolveTranslationModel(profile, settings.translationPreference) { model ->
+            modelStore.installedPath(model) != null
+        }
+        val mt = effectiveMt ?: preferredMt
+        val mtInstalled = effectiveMt != null
         val asrInstalled = modelStore.installedPath(asr) != null
-        val mtInstalled = modelStore.installedPath(mt) != null
         val correction = ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M
         val correctionInstalled = modelStore.installedPath(correction) != null
         val canCoReside = MemoryPolicy.canCoReside(profile, mt)
@@ -791,9 +797,9 @@ class AppController(
         recomputeReadiness()
         val effective = _state.value.readiness.translation
         if (preference == TranslationModelPreference.MT_7B && effective != null &&
-            effective.quantization != "MT_7B" && effective.id != ModelCatalog.MT_7B_Q4_K_M.id
+            effective.id != ModelCatalog.MT_7B_Q4_K_M.id
         ) {
-            showToast("当前设备内存不足，翻译默认使用 ${effective.displayName}")
+            showToast("未使用 Hy-MT3-7B（未安装或内存不足），实际使用 ${effective.displayName}")
         }
     }
 
