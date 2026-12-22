@@ -326,6 +326,7 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 | MIUIX 实验性 | MIUIX 0.9.5-rc06（含 Glass）为 RC 版本，API 可能变更：版本已在 `gradle/libs.versions.toml` 锁定，且依赖严格隔离在 `shared/.../ui` 包 |
 | Glass 兼容 | Glass 模糊依赖 RuntimeShader（Android 13 / API 33+）；API 28–32 上自动退化为不透明主题填充（已在 Manifest 对 `miuix-blur` 做 `tools:overrideLibrary`） |
 | 导入支持格式 | 依赖系统 `MediaExtractor` / `MediaCodec` 支持的音频容器，常见 WAV / MP3 / M4A / OGG / FLAC 可用；DRM 音频、部分非常规编码可能无法解码 |
+| 说话人区分 | 当前转写不区分说话人（Qwen3-ASR 不输出 speaker）；离线声学 diarization 可行但需新增声纹模型与流水线，方案 / 风险 / 工作量见 [docs/SPEAKER_DIARIZATION.md](docs/SPEAKER_DIARIZATION.md) |
 | 目标平台 | 当前仅交付 Android；KMP 结构保留 iOS 等平台扩展位，但未实现 |
 
 ---

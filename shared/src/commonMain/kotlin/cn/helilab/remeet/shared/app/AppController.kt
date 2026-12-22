@@ -108,8 +108,9 @@ class AppController(
                         mtVersion = "",
                     )
                 }
-            val sessions = runCatching { services.sessionStore.loadAll() }
+            val rawSessions = runCatching { services.sessionStore.loadAll() }
                 .getOrDefault(emptyList())
+            val sessions = rawSessions
                 .map { withDateTimeTitle(it) }
                 .sortedByDescending { it.startedAtMs }
             runCatching { modelStore.refresh() }
@@ -126,6 +127,13 @@ class AppController(
                         translationEnabled = loadedSettings.translationEnabled,
                     ),
                 )
+            }
+            // 旧版本的 "import_test" / "会议 01" 标题在内存中统一为开始日期-时间，并写回磁盘。
+            rawSessions.forEach { raw ->
+                val normalized = sessions.firstOrNull { it.id == raw.id }
+                if (normalized != null && normalized.title != raw.title) {
+                    runCatching { services.sessionStore.save(normalized) }
+                }
             }
             recomputeReadiness()
 
