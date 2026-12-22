@@ -166,6 +166,9 @@ interface PlatformServices {
     /** 历史会议录音的应用内回放。 */
     val audioPlaybackService: AudioPlaybackService
     val clock: () -> Long
+
+    /** 设备本地时区在 [epochMillis] 时刻相对 UTC 的偏移（分钟；东八区为 +480）。 */
+    fun utcOffsetMinutes(epochMillis: Long): Int
     fun nativeLibraryInfo(): NativeLibraryInfo
     fun log(tag: String, message: String)
 }

@@ -336,6 +336,8 @@ interface PlatformServices {
 
 #### 会议记录订正与导出（原有说明）
 
+- **会议命名**：`domain/MeetingNaming.kt` 用 `startedAtMs + PlatformServices.utcOffsetMinutes(startedAtMs)` 生成本地时间标题 `yyyy-MM-dd HH:mm`（修复旧 `formatDateTime` 按 UTC 显示差 8 小时的问题）；`AppController` 在初始化 / `reloadSessions` 时把旧标题（"会议 01"、导入文件名）统一改为日期-时间；`TranscriptExport.fileName` 仅使用该标题（`:` 替换为 `_`，不再追加 session id）作为导出文件名。
+
 - `inference/CorrectionEngine.kt`：`CorrectionEngine` 抽象；`AndroidCorrectionEngine` 复用 `LlamaNative`（`libremeet_mt.so`）加载 Qwen3.8-4B-Distill（qwen35 架构），会议结束后按需加载、独立句柄、串行执行（`AppController.correctionMutex`）。提示词要求逐行保留编号+时间轴，输出清洗去除 `<think>` 思维链；`export/CorrectionAlign.kt` 按编号/行序对齐回各 `TranscriptSegment.correctedText`，失败保留原文。
 - `model/ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M`：订正模型目录项，下载/校验/侧载复用现有 `ModelStore`；`MemoryPolicy.canRunCorrection` 判断内存是否足够。
 - `export/TranscriptExport.kt`：纯 Kotlin 的 SRT / WebVTT / TXT 生成，时间轴相对会议开始，默认使用订正文本，可选含译文。

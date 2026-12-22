@@ -32,14 +32,19 @@ object TranscriptExport {
         val includeTimestamps: Boolean = true,
     )
 
-    /** 生成导出文件名（不含路径），带会议标题与格式后缀。 */
+    /**
+     * 生成导出文件名（不含路径）：会议开始的日期-时间 + 格式后缀。
+     *
+     * 会议标题本身即 `yyyy-MM-dd HH:mm`（见 [cn.helilab.remeet.shared.domain.MeetingNaming]）；
+     * 文件名非法字符（此处为 `:`）替换为 `_`。不再拼接 session id 后缀。
+     */
     fun fileName(session: MeetingSession, format: Format): String {
         val safe = session.title.trim()
             .replace(Regex("[\\r\\n\\t]+"), " ")
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .ifEmpty { "会议记录" }
             .take(40)
-        return "${safe}-${session.id}.${format.extension}"
+        return "${safe}.${format.extension}"
     }
 
     fun export(session: MeetingSession, options: Options): String =

@@ -8,6 +8,7 @@ import cn.helilab.remeet.shared.domain.AudioInputPreference
 import cn.helilab.remeet.shared.domain.CorrectionState
 import cn.helilab.remeet.shared.domain.DeviceProfile
 import cn.helilab.remeet.shared.domain.EngineMode
+import cn.helilab.remeet.shared.domain.MeetingNaming
 import cn.helilab.remeet.shared.domain.MeetingSession
 import cn.helilab.remeet.shared.domain.MemoryPolicy
 import cn.helilab.remeet.shared.domain.MemoryPressureLevel
@@ -109,6 +110,7 @@ class AppController(
                 }
             val sessions = runCatching { services.sessionStore.loadAll() }
                 .getOrDefault(emptyList())
+                .map { withDateTimeTitle(it) }
                 .sortedByDescending { it.startedAtMs }
             runCatching { modelStore.refresh() }
 
@@ -234,9 +236,23 @@ class AppController(
         scope.launch {
             val sessions = runCatching { services.sessionStore.loadAll() }
                 .getOrDefault(emptyList())
+                .map { withDateTimeTitle(it) }
                 .sortedByDescending { it.startedAtMs }
             _state.update { it.copy(sessions = sessions) }
         }
+    }
+
+    /** 会议标题：会议开始的本地日期-时间（yyyy-MM-dd HH:mm）。 */
+    private fun localMeetingTitle(startedAtMs: Long): String =
+        MeetingNaming.dateTime(
+            startedAtMs,
+            runCatching { services.utcOffsetMinutes(startedAtMs) }.getOrDefault(0),
+        )
+
+    /** 统一旧版本保存的标题（"会议 01" / 导入文件名）为会议开始日期-时间。 */
+    private fun withDateTimeTitle(session: MeetingSession): MeetingSession {
+        val expected = localMeetingTitle(session.startedAtMs)
+        return if (session.title == expected) session else session.copy(title = expected)
     }
 
     private fun isSessionActive(phase: SessionPhase): Boolean = when (phase) {
@@ -326,8 +342,8 @@ class AppController(
             showToast("音频为空，无法导入")
             return
         }
-        val baseName = picked.displayName.substringBeforeLast('.').trim()
-        val launch = buildSessionLaunch(baseName.ifEmpty { "导入的会议" }) ?: return
+        // 会议名统一为开始日期-时间（不再用导入音频的文件名）。
+        val launch = buildSessionLaunch(null) ?: return
         val session = launch.session
 
         runCatching { services.audioPlaybackService.stop() }
@@ -449,10 +465,10 @@ class AppController(
         }
 
         val now = services.clock()
-        val seq = s.sessions.size + 1
         val session = MeetingSession(
             id = "mtg-$now-${Random.nextInt(1000, 9999)}",
-            title = title?.trim()?.takeIf { it.isNotEmpty() } ?: "会议 ${seq.toString().padStart(2, '0')}",
+            // 会议名一律取会议开始的本地日期-时间（不再用 "会议 01" 或导入文件名）。
+            title = localMeetingTitle(now),
             startedAtMs = now,
             targetLanguage = settings.targetLanguage,
             status = SessionStatus.ACTIVE,

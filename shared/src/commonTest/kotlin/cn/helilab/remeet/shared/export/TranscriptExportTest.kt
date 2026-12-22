@@ -87,7 +87,6 @@ class TranscriptExportTest {
             session().copy(title = "a/b:c 会议"),
             TranscriptExport.Format.SRT,
         )
-        assertTrue(name.startsWith("a_b_c 会议-"))
-        assertTrue(name.endsWith(".srt"))
+        assertEquals("a_b_c 会议.srt", name)
     }
 }

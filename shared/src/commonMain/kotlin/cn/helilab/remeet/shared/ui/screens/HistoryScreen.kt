@@ -47,7 +47,6 @@ import cn.helilab.remeet.shared.ui.components.SectionHeader
 import cn.helilab.remeet.shared.ui.components.StatusPill
 import cn.helilab.remeet.shared.ui.components.TagPill
 import cn.helilab.remeet.shared.ui.components.contentColor
-import cn.helilab.remeet.shared.ui.components.formatDateTime
 import cn.helilab.remeet.shared.ui.components.formatDuration
 import cn.helilab.remeet.shared.ui.components.relativeOffsetMs
 import cn.helilab.remeet.shared.ui.theme.LocalGlassBackdrop
@@ -222,7 +221,6 @@ private fun SessionListItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TagPill(text = formatDateTime(session.startedAtMs))
             TagPill(text = formatDuration(session.durationMs))
             TagPill(text = "${session.segments.size} 段")
         }
@@ -377,7 +375,6 @@ private fun SessionHeaderCard(
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TagPill(text = formatDateTime(session.startedAtMs))
             TagPill(text = formatDuration(session.durationMs))
             TagPill(text = "${session.segments.size} 段")
         }

@@ -112,6 +112,9 @@ object AppGraph {
             override val audioPlaybackService: AudioPlaybackService = audioPlaybackLocal
             override val clock: () -> Long = { System.currentTimeMillis() }
 
+            override fun utcOffsetMinutes(epochMillis: Long): Int =
+                java.util.TimeZone.getDefault().getOffset(epochMillis) / 60_000
+
             override fun nativeLibraryInfo(): NativeLibraryInfo = readNativeLibraryInfo()
 
             override fun log(tag: String, message: String) {
