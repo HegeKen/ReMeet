@@ -172,6 +172,15 @@ class AndroidWavRecordingStore(context: Context) : AudioRecordingStore {
         }
     }
 
+    override fun delete(sessionId: String) {
+        synchronized(lock) {
+            finishedPaths.remove(sessionId)
+            File(dir, "$sessionId$WAV_SUFFIX").let { if (it.exists()) runCatching { it.delete() } }
+            File(dir, "$sessionId$WAV_SUFFIX.import").let { if (it.exists()) runCatching { it.delete() } }
+            File(dir, "$sessionId$PART_SUFFIX").let { if (it.exists()) runCatching { it.delete() } }
+        }
+    }
+
     override fun path(sessionId: String): String? {
         finishedPaths[sessionId]?.let { cached ->
             if (File(cached).isFile) return cached

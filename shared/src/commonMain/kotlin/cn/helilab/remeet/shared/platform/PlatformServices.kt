@@ -51,6 +51,9 @@ interface AudioRecordingStore {
      * 使其与会议期间落盘的录音一样可被历史页回放 / 导出。
      */
     fun saveImported(sessionId: String, pcm: ShortArray): String?
+
+    /** 删除某场会议的录音文件（删除会议记录时一并清理）。 */
+    fun delete(sessionId: String)
 }
 
 /** 导出文件到应用外部私有目录，并可发起系统分享。 */

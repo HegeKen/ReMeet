@@ -921,6 +921,7 @@ class AppController(
         }
         scope.launch {
             runCatching { services.sessionStore.delete(sessionId) }
+            runCatching { services.audioRecordingStore.delete(sessionId) }
             _state.update { s ->
                 s.copy(
                     sessions = s.sessions.filterNot { it.id == sessionId },
