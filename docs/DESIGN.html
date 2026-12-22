@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="ReMeet 离线会议转写与翻译应用 · 可视化设计图文档：分层架构、音频管线、模型切换时序、常驻对比、内存预算、自适应布局、状态机、模型管理与设计系统。">
+<title>ReMeet · 离线会议转写与翻译 · 设计总览</title>
+<style>
+/* ============================================================
+   1. 设计令牌（浅色 / 深色两套，全部组件与 SVG 共用 CSS 变量）
+   ============================================================ */
+:root{
+  color-scheme: light;
+  --bg:#F5F6F8; --bg-soft:#EDF0F4; --card:#FFFFFF; --card-2:#F8FAFC;
+  --toc-bg: rgba(245,246,248,.86);
+  --text:#15181E; --text-2:#4B5261; --text-3:#868D9B;
+  --line:#E4E7EE; --line-strong:#CFD5DF;
+  --brand:#3482FF; --brand-ink:#1D5EDB; --brand-soft:#E9F1FF;
+  --violet:#7C5CFF; --violet-ink:#5A3FD6; --violet-soft:#EFEBFF;
+  --red:#E53935; --red-ink:#C62828; --red-soft:#FDECEC;
+  --green:#16A34A; --green-ink:#15803D; --green-soft:#E6F6EC;
+  --amber:#F59E0B; --amber-ink:#B45309; --amber-soft:#FEF3E2;
+  --brand-solid:#3482FF; --violet-solid:#7C5CFF;
+  --seg-sys:#DCE1EA; --seg-app:#C3CAD7; --seg-kv-asr:#BBD6FF; --seg-kv-mt:#D6CDFF;
+  --shadow-sm: 0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.05);
+  --shadow-md: 0 18px 40px -18px rgba(16,24,40,.22), 0 4px 12px -4px rgba(16,24,40,.08);
+  --hero-glow: rgba(52,130,255,.16);
+  --font: system-ui,-apple-system,"PingFang SC","HarmonyOS Sans SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+  --mono: ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --r-sm:10px; --r-md:16px; --r-lg:24px; --r-xl:32px;
+  --maxw:1160px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --bg:#0D0F14; --bg-soft:#13161D; --card:#161920; --card-2:#1B1F28;
+    --toc-bg: rgba(13,15,20,.84);
+    --text:#F1F3F8; --text-2:#AEB6C4; --text-3:#7A8391;
+    --line:#252A35; --line-strong:#343B4A;
+    --brand:#5C9BFF; --brand-ink:#9CC2FF; --brand-soft:rgba(52,130,255,.16);
+    --violet:#9E88FF; --violet-ink:#C4B5FD; --violet-soft:rgba(124,92,255,.18);
+    --red:#FF6B66; --red-ink:#FFA8A3; --red-soft:rgba(229,57,53,.18);
+    --green:#4ADE80; --green-ink:#86EFAC; --green-soft:rgba(22,163,74,.18);
+    --amber:#FBBF24; --amber-ink:#FCD34D; --amber-soft:rgba(245,158,11,.16);
+    --seg-sys:#2C323E; --seg-app:#3D4556; --seg-kv-asr:#2B4B85; --seg-kv-mt:#463D7A;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 20px 44px -20px rgba(0,0,0,.7), 0 4px 12px -4px rgba(0,0,0,.4);
+    --hero-glow: rgba(52,130,255,.24);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --bg:#0D0F14; --bg-soft:#13161D; --card:#161920; --card-2:#1B1F28;
+  --toc-bg: rgba(13,15,20,.84);
+  --text:#F1F3F8; --text-2:#AEB6C4; --text-3:#7A8391;
+  --line:#252A35; --line-strong:#343B4A;
+  --brand:#5C9BFF; --brand-ink:#9CC2FF; --brand-soft:rgba(52,130,255,.16);
+  --violet:#9E88FF; --violet-ink:#C4B5FD; --violet-soft:rgba(124,92,255,.18);
+  --red:#FF6B66; --red-ink:#FFA8A3; --red-soft:rgba(229,57,53,.18);
+  --green:#4ADE80; --green-ink:#86EFAC; --green-soft:rgba(22,163,74,.18);
+  --amber:#FBBF24; --amber-ink:#FCD34D; --amber-soft:rgba(245,158,11,.16);
+  --seg-sys:#2C323E; --seg-app:#3D4556; --seg-kv-asr:#2B4B85; --seg-kv-mt:#463D7A;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+  --shadow-md: 0 20px 44px -20px rgba(0,0,0,.7), 0 4px 12px -4px rgba(0,0,0,.4);
+  --hero-glow: rgba(52,130,255,.24);
+}
+
+/* ============================================================
+   2. 基础排版
+   ============================================================ */
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font-family:var(--font); font-size:15px; line-height:1.65;
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+img,svg{max-width:100%}
+a{color:var(--brand-ink);text-decoration:none}
+::selection{background:var(--brand-soft);color:var(--brand-ink)}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
+.mono{font-family:var(--mono)}
+@media (max-width:600px){ .wrap{padding:0 16px} }
+
+/* ============================================================
+   3. Hero 头部
+   ============================================================ */
+.hero{padding:28px 0 10px}
+.hero-card{
+  position:relative; overflow:hidden; isolation:isolate;
+  background:
+    radial-gradient(820px 380px at 90% -12%, var(--hero-glow), transparent 62%),
+    var(--card);
+  border:1px solid var(--line); border-radius:var(--r-xl);
+  padding:40px 44px 32px; box-shadow:var(--shadow-sm);
+}
+.hero-card::after{
+  content:""; position:absolute; right:-90px; bottom:-160px; width:380px; height:380px; border-radius:50%;
+  background:radial-gradient(closest-side, var(--violet-soft), transparent 72%); z-index:-1; pointer-events:none;
+}
+.hero-brand{display:flex;align-items:center;gap:18px}
+.logo{width:62px;height:62px;flex:0 0 auto;filter:drop-shadow(0 8px 16px rgba(52,130,255,.28))}
+.eyebrow{font:600 11.5px/1.4 var(--mono);letter-spacing:.09em;color:var(--brand-ink);text-transform:uppercase;margin:0 0 8px}
+.hero h1{margin:0;font-size:clamp(28px,4.4vw,44px);line-height:1.14;letter-spacing:-.025em;font-weight:750}
+.hero h1 .grad{background:linear-gradient(98deg,var(--brand-solid) 10%,#7C5CFF 90%);-webkit-background-clip:text;background-clip:text;color:transparent;white-space:nowrap}
+.hero .sub{margin:20px 0 0;max-width:74ch;color:var(--text-2);font-size:15.5px;line-height:1.78}
+.kpills{display:flex;flex-wrap:wrap;gap:9px;margin-top:22px}
+.kpill{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-size:12.5px;font-weight:600;color:var(--text-2);white-space:nowrap}
+.kpill i{width:8px;height:8px;border-radius:50%;background:var(--brand-solid);flex:0 0 auto}
+.kpill.k-violet i{background:var(--violet-solid)}
+.kpill.k-green i{background:var(--green)}
+.kpill.k-amber i{background:var(--amber)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:28px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:14px 16px 13px;min-width:0}
+.stat b{display:block;font-size:22px;line-height:1.2;letter-spacing:-.02em;font-weight:700;font-variant-numeric:tabular-nums}
+.stat span{display:block;margin-top:5px;font-size:12px;line-height:1.5;color:var(--text-2)}
+@media (max-width:820px){
+  .hero-card{padding:28px 22px 24px;border-radius:26px}
+  .logo{width:52px;height:52px}
+  .stats{grid-template-columns:repeat(2,1fr)}
+}
+@media (max-width:420px){ .stat b{font-size:19px} }
+
+/* ============================================================
+   4. 吸顶章节导航
+   ============================================================ */
+.toc{position:sticky;top:0;z-index:60;background:var(--toc-bg);-webkit-backdrop-filter:blur(16px) saturate(1.4);backdrop-filter:blur(16px) saturate(1.4);border-bottom:1px solid var(--line);margin-top:22px}
+.toc-inner{display:flex;align-items:center;gap:6px;max-width:var(--maxw);margin:0 auto;padding:9px 24px;overflow-x:auto;scrollbar-width:none}
+.toc-inner::-webkit-scrollbar{display:none}
+.toc a{flex:0 0 auto;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:550;color:var(--text-2);white-space:nowrap;transition:background .18s ease,color .18s ease}
+.toc a:hover{background:var(--bg-soft);color:var(--text)}
+.toc a:first-child{color:var(--text)}
+.toc .theme-btn{flex:0 0 auto;margin-left:auto;appearance:none;-webkit-appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text-2);font:600 12.5px/1 var(--font);padding:7px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:border-color .18s ease,color .18s ease,background .18s ease}
+.toc .theme-btn:hover{border-color:var(--brand);color:var(--brand-ink)}
+@media (max-width:600px){ .toc-inner{padding:8px 16px} }
+
+/* ============================================================
+   5. 章节 / 图 / 说明
+   ============================================================ */
+main{padding:6px 0 20px}
+.sec{padding-top:56px;scroll-margin-top:64px}
+.sec-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:22px}
+.no{flex:0 0 auto;margin-top:3px;font:700 12.5px/1 var(--mono);letter-spacing:.05em;color:var(--brand-ink);background:var(--brand-soft);padding:8px 9px;border-radius:10px}
+.sec-head h2{margin:0 0 8px;font-size:clamp(22px,2.7vw,30px);line-height:1.24;letter-spacing:-.022em;font-weight:720}
+.sec-head .lead{margin:0;max-width:78ch;color:var(--text-2);font-size:15px;line-height:1.75}
+.figure{
+  margin:0; background:var(--card); border:1px solid var(--line); border-radius:var(--r-lg);
+  padding:18px 18px 14px; box-shadow:var(--shadow-sm);
+  transition:transform .26s ease, box-shadow .26s ease, border-color .26s ease;
+}
+.figure:hover{transform:translateY(-3px);box-shadow:var(--shadow-md);border-color:var(--line-strong)}
+.canvas{overflow-x:auto;overflow-y:hidden;border-radius:14px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.canvas svg.dg{display:block;width:100%;height:auto;min-width:800px}
+.canvas.w1 svg.dg{min-width:860px}
+.scroll-tip{display:none;margin-top:8px;font-size:12px;color:var(--text-3);text-align:right}
+@media (max-width:880px){ .scroll-tip{display:block} }
+figure.dg-fig figcaption{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);font-size:13.5px;color:var(--text-2);line-height:1.7}
+.fig-no{display:inline-block;margin-right:8px;padding:2px 8px;border-radius:7px;background:var(--brand-soft);color:var(--brand-ink);font:700 11.5px/1.6 var(--mono)}
+figcaption b{color:var(--text);font-weight:650}
+
+.notes{display:grid;grid-template-columns:236px minmax(0,1fr);gap:22px 28px;margin-top:18px;align-items:start}
+.legend{list-style:none;margin:0;padding:14px 16px;display:grid;gap:9px;background:var(--bg-soft);border:1px solid var(--line);border-radius:18px}
+.legend li{display:flex;align-items:flex-start;gap:9px;font-size:12.5px;line-height:1.5;color:var(--text-2)}
+.legend i{flex:0 0 auto;width:11px;height:11px;margin-top:4px;border-radius:3.5px;background:var(--seg-app)}
+.legend i.lb{background:var(--brand-solid)}
+.legend i.lv{background:var(--violet-solid)}
+.legend i.la{background:var(--amber)}
+.legend i.lr{background:var(--red)}
+.legend i.lg{background:var(--green)}
+.legend i.ln{background:var(--line-strong)}
+.legend i.lh{background:transparent;border:1.5px dashed var(--text-3)}
+.points{list-style:none;margin:0;padding:0;display:grid;gap:9px;counter-reset:pt}
+.points li{position:relative;padding-left:30px;font-size:14px;line-height:1.7;color:var(--text-2)}
+.points li::before{counter-increment:pt;content:counter(pt);position:absolute;left:0;top:2px;width:19px;height:19px;border-radius:6px;background:var(--brand-soft);color:var(--brand-ink);font:700 11px/19px var(--mono);text-align:center}
+.points li b, .points li strong{color:var(--text);font-weight:650}
+.points li code, .legend code, .note-line code{font-family:var(--mono);font-size:.9em;background:var(--bg-soft);border:1px solid var(--line);border-radius:6px;padding:1px 5px;color:var(--text)}
+.note-line{margin:16px 0 0;font-size:13px;color:var(--text-3);line-height:1.7}
+@media (max-width:860px){ .notes{grid-template-columns:1fr;gap:16px} .legend{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:440px){ .legend{grid-template-columns:1fr} }
+
+/* ============================================================
+   6. SVG 图内样式（所有图共用 .dg 作用域）
+   ============================================================ */
+.dg{font-family:var(--font);color:var(--text)}
+.dg text{font-family:var(--font);font-size:12px;fill:var(--text)}
+.dg .mono{font-family:var(--mono)}
+.dg .mid{text-anchor:middle}
+.dg .end{text-anchor:end}
+.dg .b{font-weight:700}
+.dg .sb{font-weight:600}
+.dg .fs8{font-size:8px}.dg .fs85{font-size:8.5px}.dg .fs9{font-size:9px}.dg .fs95{font-size:9.5px}
+.dg .fs10{font-size:10px}.dg .fs105{font-size:10.5px}.dg .fs11{font-size:11px}.dg .fs115{font-size:11.5px}
+.dg .fs12{font-size:12px}.dg .fs125{font-size:12.5px}.dg .fs13{font-size:13px}.dg .fs135{font-size:13.5px}
+.dg .fs14{font-size:14px}.dg .fs145{font-size:14.5px}.dg .fs15{font-size:15px}.dg .fs16{font-size:16px}
+.dg .t2{fill:var(--text-2)}.dg .t3{fill:var(--text-3)}
+.dg .ib{fill:var(--brand-ink)}.dg .ivi{fill:var(--violet-ink)}.dg .ird{fill:var(--red-ink)}
+.dg .ign{fill:var(--green-ink)}.dg .iam{fill:var(--amber-ink)}.dg .iw{fill:#fff}
+.dg .c-card{fill:var(--card)}.dg .c-soft{fill:var(--bg-soft)}.dg .c-brand{fill:var(--brand-soft)}
+.dg .c-violet{fill:var(--violet-soft)}.dg .c-amber{fill:var(--amber-soft)}.dg .c-red{fill:var(--red-soft)}
+.dg .c-green{fill:var(--green-soft)}
+.dg .c-sb{fill:var(--brand-solid)}.dg .c-sv{fill:var(--violet-solid)}.dg .c-sr{fill:var(--red)}
+.dg .st-none{stroke:none}.dg .st-line{stroke:var(--line)}.dg .st-ls{stroke:var(--line-strong)}
+.dg .st-b{stroke:var(--brand)}.dg .st-v{stroke:var(--violet)}.dg .st-a{stroke:var(--amber)}
+.dg .st-r{stroke:var(--red)}.dg .st-g{stroke:var(--green)}
+.dg .sw1{stroke-width:1px}.dg .sw12{stroke-width:1.2px}.dg .sw13{stroke-width:1.3px}.dg .sw14{stroke-width:1.4px}
+.dg .sw15{stroke-width:1.5px}.dg .sw16{stroke-width:1.6px}.dg .sw18{stroke-width:1.8px}.dg .sw2{stroke-width:2px}
+.dg .dash{stroke-dasharray:5 4}.dg .dash2{stroke-dasharray:3 4}
+.dg .edge{fill:none;stroke:var(--text-3);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.dg .edge-b{stroke:var(--brand)}.dg .edge-v{stroke:var(--violet)}.dg .edge-a{stroke:var(--amber)}.dg .edge-r{stroke:var(--red)}.dg .edge-g{stroke:var(--green)}
+.dg .edge-d{stroke-dasharray:5 4}
+.dg .life{stroke:var(--line-strong);stroke-width:1.4;stroke-dasharray:3 5;fill:none}
+.dg .life-a{stroke:var(--amber);stroke-width:1.4;stroke-dasharray:3 5;fill:none;opacity:.75}
+.dg .halo{paint-order:stroke;stroke:var(--card);stroke-width:5px;stroke-linejoin:round;stroke-linecap:round}
+.dg .m3{fill:var(--text-3)}.dg .mb{fill:var(--brand)}.dg .mv{fill:var(--violet)}
+.dg .mr{fill:var(--red)}.dg .mg{fill:var(--green)}.dg .ma{fill:var(--amber)}
+.dg .rng{fill:none;stroke:var(--text-3);stroke-width:1.3;stroke-dasharray:4 4}
+
+/* ============================================================
+   7. 设计系统展示
+   ============================================================ */
+.ds{display:grid;gap:16px}
+.ds-block{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:20px 22px 22px;box-shadow:var(--shadow-sm);transition:transform .26s ease,box-shadow .26s ease}
+.ds-block:hover{transform:translateY(-2px);box-shadow:var(--shadow-md)}
+.ds-block h3{margin:0 0 14px;font-size:14px;font-weight:680;letter-spacing:-.01em}
+.ds-block h3 small{font-weight:500;color:var(--text-3);font-size:12px;margin-left:8px;letter-spacing:0}
+.ds-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:820px){ .ds-grid{grid-template-columns:1fr} }
+.swatches{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:820px){ .swatches{grid-template-columns:repeat(2,minmax(0,1fr))} }
+.sw{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--bg)}
+.sw i{display:block;height:62px}
+.sw div{padding:9px 11px 10px}
+.sw b{display:block;font-size:12.5px;font-weight:650}
+.sw span{display:block;font:500 11px/1.5 var(--mono);color:var(--text-3)}
+.sw em{display:block;font-style:normal;font-size:11px;color:var(--text-2);margin-top:2px}
+.radii{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}
+.radius{width:88px;text-align:center}
+.radius i{display:block;height:58px;background:var(--brand-soft);border:1.5px solid var(--brand);margin-bottom:8px}
+.radius b{display:block;font:600 12px/1.4 var(--mono)}
+.radius span{display:block;font-size:11px;color:var(--text-3)}
+.types{display:grid;gap:11px}
+.type-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.type-row .tag{flex:0 0 auto;font:600 10.5px/1.6 var(--mono);color:var(--text-3);min-width:92px}
+.pills{display:flex;flex-wrap:wrap;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:999px;font-size:12.5px;font-weight:650;white-space:nowrap}
+.pill i{width:8px;height:8px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.pill.red{background:var(--red-soft);color:var(--red-ink)}
+.pill.brand{background:var(--brand-soft);color:var(--brand-ink)}
+.pill.violet{background:var(--violet-soft);color:var(--violet-ink)}
+.pill.green{background:var(--green-soft);color:var(--green-ink)}
+.pill.amber{background:var(--amber-soft);color:var(--amber-ink)}
+.pill.neutral{background:var(--bg-soft);color:var(--text-2)}
+.pill i.pulse{animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.8)}}
+@media (prefers-reduced-motion: reduce){ .pill i.pulse{animation:none} .figure,.ds-block{transition:none} }
+
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:760px){ .duo{grid-template-columns:1fr} }
+.preview{border-radius:20px;padding:16px;border:1px solid var(--line);display:grid;gap:10px;align-content:start}
+.preview-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:650;color:var(--text-2);margin-bottom:2px}
+.preview-head span{font:500 10.5px/1.4 var(--mono);color:var(--text-3);font-weight:500}
+.preview-light{background:#F5F6F8;color:#15181E;--card:#FFFFFF;--bg-soft:#EDF0F4;--text:#15181E;--text-2:#4B5261;--text-3:#868D9B;--line:#E4E7EE;--line-strong:#CFD5DF;--brand:#3482FF;--brand-ink:#1D5EDB;--brand-soft:#E9F1FF;--violet-soft:#EFEBFF;--violet-ink:#5A3FD6;--red:#E53935;--red-ink:#C62828;--red-soft:#FDECEC;--green-ink:#15803D}
+.preview-dark{background:#0D0F14;color:#F1F3F8;--card:#161920;--bg-soft:#13161D;--text:#F1F3F8;--text-2:#AEB6C4;--text-3:#7A8391;--line:#252A35;--line-strong:#343B4A;--brand:#5C9BFF;--brand-ink:#9CC2FF;--brand-soft:rgba(52,130,255,.16);--violet-soft:rgba(124,92,255,.18);--violet-ink:#C4B5FD;--red:#FF6B66;--red-ink:#FFA8A3;--red-soft:rgba(229,57,53,.18);--green-ink:#86EFAC}
+.seg{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:13px 15px 14px}
+.seg.active{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 0 0 3px var(--brand-soft)}
+.seg .meta{display:flex;align-items:center;gap:8px;font:500 11px/1.4 var(--mono);color:var(--text-3);margin-bottom:6px}
+.seg .meta .lang{color:var(--brand-ink)}
+.seg .src{font-size:14.5px;line-height:1.55;color:var(--text)}
+.seg .dst{margin-top:8px;background:var(--violet-soft);color:var(--violet-ink);border-radius:12px;padding:8px 11px;font-size:13.5px;line-height:1.6}
+.seg.active .dst{background:var(--card);border:1px dashed var(--brand);color:var(--brand-ink)}
+.seg .dots::after{content:"";display:inline-block;width:1.2em;text-align:left;animation:dots 1.4s steps(4,end) infinite;overflow:hidden;vertical-align:bottom}
+@keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+.mini-bar{display:flex;align-items:center;justify-content:space-between;margin-top:2px;padding:8px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line-strong);font-size:11.5px;color:var(--text-2)}
+.mini-bar .rec{display:inline-flex;align-items:center;gap:7px;font-weight:650;color:var(--text)}
+.mini-bar .rec i{width:9px;height:9px;border-radius:50%;background:var(--red)}
+.mini-bar .tog{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--brand-solid);color:#fff;font-weight:650;font-size:11px}
+
+/* ============================================================
+   8. 页脚
+   ============================================================ */
+.footer{margin-top:64px;border-top:1px solid var(--line);padding:30px 0 44px;color:var(--text-3)}
+.footer-in{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.f-brand{display:flex;align-items:center;gap:12px;color:var(--text)}
+.f-brand .logo{width:36px;height:36px;filter:none}
+.f-brand b{display:block;font-size:14.5px;font-weight:700;letter-spacing:-.01em}
+.f-brand span{display:block;font-size:12px;color:var(--text-3);margin-top:1px}
+.footer p{margin:0;font-size:12.5px;line-height:1.7;max-width:60ch}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-card">
+      <div class="hero-brand">
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="lgHero" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#4D93FF"/><stop offset="1" stop-color="#2A6BF0"/>
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#lgHero)"/>
+          <path d="M19 17h26a7 7 0 0 1 7 7v12a7 7 0 0 1-7 7H32l-8 8v-8h-5a7 7 0 0 1-7-7V24a7 7 0 0 1 7-7z" fill="#fff" opacity=".97"/>
+          <rect x="22.6" y="27.4" width="3.6" height="8.6" rx="1.8" fill="#2F7BFF"/>
+          <rect x="28.6" y="23.2" width="3.6" height="16.6" rx="1.8" fill="#2F7BFF"/>
+          <rect x="34.6" y="20.8" width="3.6" height="21.4" rx="1.8" fill="#2F7BFF"/>
+          <rect x="40.6" y="26" width="3.6" height="11.4" rx="1.8" fill="#2F7BFF"/>
+        </svg>
+        <div>
+          <p class="eyebrow">ReMeet v1.0 · 基于 Development.md 实现</p>
+          <h1>离线会议转写与翻译 <span class="grad">设计总览</span></h1>
+        </div>
+      </div>
+      <p class="sub">本地 GGUF 模型驱动：<strong>Qwen3-ASR-1.7B</strong>（transcribe.cpp）负责会议语音转写，<strong>Hy-MT3-7B / 1.8B</strong>（llama.cpp）负责多语言翻译，全程离线、数据不出设备。手机端以确定性的「释放 ASR → 加载 MT → 批量翻译 → 恢复 ASR」切换协议换取内存安全；平板端双模型常驻换取低延迟。UI 采用 MIUIX 0.9.4（HyperOS 视觉）与自适应双栏布局。</p>
+      <div class="kpills">
+        <span class="kpill"><i></i>100% 离线</span>
+        <span class="kpill"><i></i>Qwen3-ASR-1.7B</span>
+        <span class="kpill k-violet"><i></i>Hy-MT3 7B · 1.8B</span>
+        <span class="kpill k-amber"><i></i>MIUIX 0.9.4</span>
+        <span class="kpill k-green"><i></i>Compose Multiplatform 1.12.1</span>
+        <span class="kpill"><i></i>Kotlin 2.4.20 · arm64-v8a</span>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>100%</b><span>离线推理，数据不出设备</span></div>
+        <div class="stat"><b>1.23 GiB</b><span>默认 ASR 权重（Qwen3-ASR-1.7B · Q4_K_M）</span></div>
+        <div class="stat"><b>5.15 GB</b><span>Hy-MT3-7B 权重，手机端需与 ASR 分时加载</span></div>
+        <div class="stat"><b>3–5 s</b><span>模型切换开销（含加载 / 释放，设计目标）</span></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<nav class="toc" aria-label="章节导航">
+  <div class="toc-inner">
+    <a href="#arch">01 分层架构</a>
+    <a href="#pipeline">02 音频管线</a>
+    <a href="#handoff">03 切换时序</a>
+    <a href="#resident">04 常驻对比</a>
+    <a href="#memory">05 内存预算</a>
+    <a href="#layouts">06 自适应布局</a>
+    <a href="#state">07 状态机</a>
+    <a href="#models">08 模型管理</a>
+    <a href="#system">09 设计系统</a>
+    <button id="themeBtn" class="theme-btn" type="button">主题：跟随系统</button>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- ============================================================
+     01 系统分层架构
+     ============================================================ -->
+<section class="sec" id="arch">
+  <header class="sec-head">
+    <span class="no">01</span>
+    <div>
+      <h2>系统分层架构</h2>
+      <p class="lead">四层依赖倒置：UI 只认识 <code>AppUiState</code> 与 <code>AppActions</code>；Domain 是纯 Kotlin 的会话编排与策略；Inference 层以接口（<code>AsrEngine</code> / <code>TranslationEngine</code> / <code>AudioCapture</code> / <code>ModelStore</code>）注入；Android 实现负责 AudioRecord、文件与 JNI。数据从 20 ms PCM 帧出发，经 VAD 分块、ASR、翻译触发、Hy-MT3 到译文回填。</p>
+    </div>
+  </header>
+
+  <figure class="figure dg-fig">
+    <div class="canvas">
+      <svg class="dg" viewBox="0 0 1200 800" role="img" aria-labelledby="f1t">
+        <title id="f1t">图 1 系统分层架构与数据流</title>
+        <defs>
+          <marker id="m1g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path class="m3" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+
+        <!-- Layer 1 · UI -->
+        <rect class="c-card st-line sw13" x="40" y="20" width="1120" height="126" rx="22"/>
+        <rect class="c-brand st-none" x="64" y="36" width="26" height="26" rx="8"/>
+        <text x="77" y="54" class="fs12 b ib mid">UI</text>
+        <text x="102" y="50" class="fs16 b">UI Layer</text>
+        <text x="180" y="50" class="fs12 t3">Compose Multiplatform 1.12.1 · MIUIX 0.9.4（HyperOS 视觉）· 仅 ui 包可引用 MIUIX</text>
+        <rect class="c-soft st-line sw1" x="64" y="82" width="350" height="46" rx="13"/>
+        <text x="239" y="110" class="fs125 mid t2">会议页 · Compact 单栏卡片 / Wide 40% : 60% 双栏</text>
+        <rect class="c-soft st-line sw1" x="428" y="82" width="350" height="46" rx="13"/>
+        <text x="603" y="110" class="fs125 mid t2">历史 · List-Detail　·　设置 · Preference 组件</text>
+        <rect class="c-soft st-line sw1" x="792" y="82" width="344" height="46" rx="13"/>
+        <text x="964" y="110" class="fs125 mid t2">模型管理 · 下载 / 校验 / 侧载 / 删除</text>
+
+        <!-- L1 <-> L2 -->
+        <line class="edge" x1="600" y1="150" x2="600" y2="200" marker-start="url(#m1g)" marker-end="url(#m1g)"/>
+        <text x="614" y="172" class="fs12 t2">AppActions（用户意图：开始 / 暂停 / 翻译当前段落…）</text>
+        <text x="614" y="191" class="fs12 t2">StateFlow&lt;AppUiState&gt;（单一状态源）</text>
+
+        <!-- Layer 2 · Domain -->
+        <rect class="c-card st-line sw13" x="40" y="206" width="1120" height="140" rx="22"/>
+        <rect class="c-brand st-none" x="64" y="222" width="26" height="26" rx="8"/>
+        <text x="77" y="240" class="fs11 b ib mid">D</text>
+        <text x="102" y="236" class="fs16 b">Domain / Session Orchestration</text>
+        <text x="102" y="254" class="fs12 t3">commonMain 纯 Kotlin · 不依赖 Android / JNI，可在 JVM 主机直接单测</text>
+        <rect class="c-soft st-line sw1" x="64" y="268" width="204" height="58" rx="13"/>
+        <text x="166" y="292" class="fs12 b mono mid">MeetingOrchestrator</text>
+        <text x="166" y="311" class="fs105 t3 mid">会话状态机 · 调度 · PCM 缓冲</text>
+        <rect class="c-soft st-line sw1" x="280" y="268" width="204" height="58" rx="13"/>
+        <text x="382" y="292" class="fs125 b mono mid">ModelLifecycleManager</text>
+        <text x="382" y="311" class="fs105 t3 mid">切换协议：先释放后加载</text>
+        <rect class="c-soft st-line sw1" x="496" y="268" width="204" height="58" rx="13"/>
+        <text x="598" y="292" class="fs125 b mono mid">TranslationTriggerPolicy</text>
+        <text x="598" y="311" class="fs105 t3 mid">句末标点 · 100 字符阈值</text>
+        <rect class="c-soft st-line sw1" x="712" y="268" width="204" height="58" rx="13"/>
+        <text x="814" y="292" class="fs125 b mono mid">SpeechChunker</text>
+        <text x="814" y="311" class="fs105 t3 mid">能量 VAD · 700 ms / 25 s 切块</text>
+        <rect class="c-soft st-line sw1" x="928" y="268" width="204" height="58" rx="13"/>
+        <text x="1030" y="292" class="fs125 b mono mid">MemoryPolicy</text>
+        <text x="1030" y="311" class="fs105 t3 mid">档位 · 线程 · canCoReside 判定</text>
+
+        <!-- L2 <-> L3 -->
+        <line class="edge" x1="600" y1="350" x2="600" y2="390" marker-start="url(#m1g)" marker-end="url(#m1g)"/>
+        <text x="614" y="375" class="fs12 t2">依赖倒置：domain 只依赖 commonMain 接口，不感知 Android / JNI</text>
+
+        <!-- Layer 3 · Inference abstraction -->
+        <rect class="c-card st-line sw13" x="40" y="394" width="1120" height="104" rx="22"/>
+        <rect class="c-brand st-none" x="64" y="410" width="26" height="26" rx="8"/>
+        <text x="77" y="428" class="fs11 b ib mid">I</text>
+        <text x="102" y="424" class="fs16 b">Inference Abstraction</text>
+        <text x="294" y="424" class="fs12 t3">· commonMain 接口契约（实现由 androidMain 注入）</text>
+        <rect class="c-card st-ls sw12" x="64" y="438" width="259" height="46" rx="13"/>
+        <text x="193" y="466" class="fs12 mid t2">AsrEngine · transcribeChunk()</text>
+        <rect class="c-card st-ls sw12" x="335" y="438" width="259" height="46" rx="13"/>
+        <text x="464" y="466" class="fs12 mid t2">TranslationEngine · translate()</text>
+        <rect class="c-card st-ls sw12" x="606" y="438" width="259" height="46" rx="13"/>
+        <text x="735" y="466" class="fs12 mid t2">AudioCapture · onPcmFrame 回调</text>
+        <rect class="c-card st-ls sw12" x="877" y="438" width="259" height="46" rx="13"/>
+        <text x="1006" y="466" class="fs12 mid t2">ModelStore · download / verify</text>
+
+        <!-- L3 <-> L4 -->
+        <line class="edge" x1="600" y1="502" x2="600" y2="542" marker-start="url(#m1g)" marker-end="url(#m1g)"/>
+        <text x="614" y="527" class="fs12 t2">Android actual · 接口实现 + JNI（任一 .so 缺失时安全降级，不抛异常）</text>
+
+        <!-- Layer 4 · Android -->
+        <rect class="c-card st-line sw13" x="40" y="546" width="1120" height="152" rx="22"/>
+        <rect class="c-brand st-none" x="64" y="562" width="26" height="26" rx="8"/>
+        <text x="77" y="580" class="fs11 b ib mid">A</text>
+        <text x="102" y="576" class="fs16 b">Android Implementation</text>
+        <text x="330" y="576" class="fs12 t3">· androidMain + androidApp（AudioRecord · 文件系统 · HTTP · JNI）</text>
+        <rect class="c-soft st-line sw1" x="64" y="602" width="259" height="84" rx="14"/>
+        <circle cx="80" cy="622" r="4" class="c-sb"/>
+        <text x="92" y="626" class="fs125 b mono">AndroidAsrEngine</text>
+        <text x="80" y="648" class="fs105 t2">TranscribeNative → libremeet_asr.so</text>
+        <text x="80" y="666" class="fs10 t3">transcribe.cpp · Qwen3-ASR · nCtx 2048</text>
+        <rect class="c-soft st-line sw1" x="335" y="602" width="259" height="84" rx="14"/>
+        <circle cx="351" cy="622" r="4" class="c-sv"/>
+        <text x="363" y="626" class="fs125 b mono">AndroidTranslationEngine</text>
+        <text x="351" y="648" class="fs105 t2">LlamaNative → libremeet_mt.so</text>
+        <text x="351" y="666" class="fs10 t3">llama.cpp · Hy-MT3 · flashAttn · nCtx 2048</text>
+        <rect class="c-soft st-line sw1" x="606" y="602" width="259" height="84" rx="14"/>
+        <circle cx="622" cy="622" r="4" class="c-sb"/>
+        <text x="634" y="626" class="fs125 b mono">AndroidAudioCapture</text>
+        <text x="622" y="648" class="fs105 t2">AudioRecord · 16 kHz · 单声道 PCM16</text>
+        <text x="622" y="666" class="fs10 t3">20 ms / 320 samples 帧 · 独立采集线程</text>
+        <rect class="c-soft st-line sw1" x="877" y="602" width="259" height="84" rx="14"/>
+        <circle cx="893" cy="622" r="4" class="mb"/>
+        <text x="905" y="626" class="fs125 b mono">AndroidModelStore</text>
+        <text x="893" y="648" class="fs105 t2">filesDir/models + 外部私有目录</text>
+        <text x="893" y="666" class="fs10 t3">HTTP Range · .part · SHA-256</text>
+
+        <!-- data-flow ribbon -->
+        <text x="40" y="734" class="fs13 b">数据流 · 一次会议</text>
+        <text x="168" y="734" class="fs11 t3">（从麦克风到译文）</text>
+        <rect class="c-brand st-none" x="40" y="746" width="142" height="42" rx="12"/>
+        <text x="111" y="772" class="fs115 b mid">PCM 帧 20 ms</text>
+        <path class="edge" d="M186,767 H200" marker-end="url(#m1g)"/>
+        <rect class="c-brand st-none" x="203" y="746" width="142" height="42" rx="12"/>
+        <text x="274" y="772" class="fs115 b mid">VAD 块</text>
+        <path class="edge" d="M349,767 H363" marker-end="url(#m1g)"/>
+        <rect class="c-amber st-none" x="366" y="746" width="142" height="42" rx="12"/>
+        <text x="437" y="772" class="fs115 b mid">SpeechChunker</text>
+        <path class="edge" d="M512,767 H526" marker-end="url(#m1g)"/>
+        <rect class="c-brand st-b sw12" x="529" y="746" width="142" height="42" rx="12"/>
+        <text x="600" y="772" class="fs115 b mid">ASR 转写</text>
+        <path class="edge" d="M675,767 H689" marker-end="url(#m1g)"/>
+        <rect class="c-soft st-line sw12" x="692" y="746" width="142" height="42" rx="12"/>
+        <text x="763" y="772" class="fs115 b mid">TranscriptSegment</text>
+        <path class="edge" d="M838,767 H852" marker-end="url(#m1g)"/>
+        <rect class="c-amber st-a sw12" x="855" y="746" width="142" height="42" rx="12"/>
+        <text x="926" y="772" class="fs115 b mid">翻译触发判定</text>
+        <path class="edge" d="M1001,767 H1015" marker-end="url(#m1g)"/>
+        <rect class="c-violet st-v sw12" x="1018" y="746" width="142" height="42" rx="12"/>
+        <text x="1089" y="772" class="fs115 b mid">Hy-MT3 译文回填</text>
+      </svg>
+    </div>
+    <span class="scroll-tip">← 左右滑动查看完整图表 →</span>
+    <figcaption><span class="fig-no">图 1</span><b>系统分层与数据流。</b>自上而下：UI（Compose + MIUIX）→ Domain（纯 Kotlin 编排与策略）→ Inference 抽象（commonMain 接口）→ Android 实现（JNI / AudioRecord / 文件与 HTTP）。上层只通过接口与状态流通信，<code>.so</code> 或模型缺失不会导致崩溃，而是表现为「未就绪」。</figcaption>
+  </figure>
+
+  <div class="notes">
+    <ul class="legend">
+      <li><i class="lb"></i>品牌蓝：ASR、系统与主流程</li>
+      <li><i class="lv"></i>译文紫：Hy-MT3 翻译链路</li>
+      <li><i class="la"></i>琥珀：分块 / 触发等中间判定</li>
+      <li><i class="ln"></i>灰色：接口契约与通用能力</li>
+      <li><i class="lg"></i>绿色：已就绪 / 已安装（见图 8）</li>
+    </ul>
+    <ol class="points">
+      <li><b>单向数据流。</b>UI 只能读取 <code>StateFlow&lt;AppUiState&gt;</code>、只能调用 <code>AppActions</code>；不直接触碰引擎、文件或 Android API。</li>
+      <li><b>两条 JNI 边界。</b><code>AndroidAsrEngine → TranscribeNative → libremeet_asr.so</code>（transcribe.cpp）；<code>AndroidTranslationEngine → LlamaNative → libremeet_mt.so</code>（llama.cpp）。两个 <code>.so</code> 符号隔离、各自内嵌 ggml。</li>
+      <li><b>纯 Kotlin 的 Domain。</b><code>SpeechChunker</code>、<code>TranslationTriggerPolicy</code>、<code>MemoryPolicy</code>、<code>ModelLifecycleManager</code>、<code>MeetingOrchestrator</code> 均在 commonMain，可在 JVM 主机直接单测（无需模拟器）。</li>
+      <li><b>依赖注入。</b><code>AppGraph</code>（androidApp）在进程启动时组装 <code>PlatformServices</code>，把 ModelStore / AudioCapture / Stores / DeviceProfile 注入 <code>AppController</code>。</li>
+      <li><b>数据流七个站点。</b>PCM 帧 → VAD 块 → ASR 转写 → TranscriptSegment → 翻译触发 → Hy-MT3 译文 → 回填 Segment 并刷新 UI。</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============================================================
+     02 音频管线
+     ============================================================ -->
+<section class="sec" id="pipeline">
+  <header class="sec-head">
+    <span class="no">02</span>
+    <div>
+      <h2>音频管线：从 20 ms 帧到翻译窗口</h2>
+      <p class="lead">采集线程以 20 ms（320 samples）为单位送帧；<code>SpeechChunker</code> 用能量 VAD 在自然停顿处切出语义完整的块，超过 25 s 未停顿则强制切块，并在新块开头回带 250 ms 重叠。<code>TranslationTriggerPolicy</code> 只认四个条件：句末标点、累计 100 字符、3 s 长静音、手动触发。</p>
+    </div>
+  </header>
+
+  <figure class="figure dg-fig">
+    <div class="canvas">
+      <svg class="dg" viewBox="0 0 1200 572" role="img" aria-labelledby="f2t">
+        <title id="f2t">图 2 音频管线：采集、VAD 分块、ASR 批处理与翻译触发</title>
+        <defs>
+          <marker id="m2g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path class="m3" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="m2v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path class="mv" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+
+        <!-- Row A: main pipeline -->
+        <rect class="c-brand st-b sw13" x="40" y="44" width="170" height="88" rx="15"/>
+        <text x="125" y="72" class="fs135 b mid">音频采集</text>
+        <text x="125" y="92" class="fs10 t2 mid">AudioRecord / PlaybackCapture</text>
+        <text x="125" y="108" class="fs10 t3 mid">16 kHz · 单声道 · PCM16</text>
+        <path class="edge" d="M214,88 H230" marker-end="url(#m2g)"/>
+
+        <rect class="c-brand st-b sw13" x="234" y="44" width="124" height="88" rx="15"/>
+        <text x="296" y="72" class="fs135 b mid">20 ms 帧</text>
+        <text x="296" y="92" class="fs10 t2 mid">320 samples / 帧</text>
+        <text x="296" y="108" class="fs10 t3 mid">独立采集线程</text>
+        <path class="edge" d="M362,88 H378" marker-end="url(#m2g)"/>
+
+        <rect class="c-brand st-b sw13" x="382" y="44" width="196" height="88" rx="15"/>
+        <text x="480" y="72" class="fs135 b mono mid">SpeechChunker</text>
+        <text x="480" y="92" class="fs10 t2 mid">能量 VAD · 分块状态机</text>
+        <text x="480" y="108" class="fs10 t3 mid">accept(frame) → List&lt;AudioChunk&gt;</text>
+        <path class="edge" d="M582,88 H598" marker-end="url(#m2g)"/>
+
+        <rect class="c-soft st-ls sw13" x="602" y="44" width="190" height="88" rx="15"/>
+        <text x="697" y="72" class="fs135 b mono mid">AudioChunk</text>
+        <text x="697" y="92" class="fs10 t2 mid">PCM · startMs / endMs · reason</text>
+        <text x="697" y="108" class="fs10 t3 mid">precedingSilenceMs（长静音）</text>
+        <path class="edge" d="M796,88 H812" marker-end="url(#m2g)"/>
+
+        <rect class="c-brand st-b sw13" x="816" y="44" width="166" height="88" rx="15"/>
+        <text x="899" y="72" class="fs135 b mid">ASR 批处理</text>
+        <text x="899" y="92" class="fs10 t2 mid">Qwen3-ASR-1.7B</text>
+        <text x="899" y="108" class="fs10 t3 mid">transcribeChunk(pcm)</text>
+        <path class="edge" d="M986,88 H1002" marker-end="url(#m2g)"/>
+
+        <rect class="c-soft st-ls sw13" x="1006" y="44" width="154" height="88" rx="15"/>
+        <text x="1083" y="72" class="fs125 b mono mid">TranscriptSegment</text>
+        <text x="1083" y="92" class="fs10 t2 mid">文本 + 语言检测</text>
+        <text x="1083" y="108" class="fs10 t3 mid">块级 final · 增量追加</text>
+
+        <!-- Panel: SpeechChunker rules -->
+        <rect class="c-card st-line sw13" x="40" y="160" width="556" height="262" rx="20"/>
+        <text x="60" y="189" class="fs135 b">SpeechChunker · VAD 分块规则</text>
+        <text x="580" y="189" class="fs10 t3 end">VadConfig 默认值</text>
+        <text x="60" y="208" class="fs105 t3">每帧 20 ms：RMS 能量换算 dBFS，与 −42 dBFS 比较判定 speech / silence</text>
+        <circle cx="70" cy="234" r="3.5" class="mb"/>
+        <text x="82" y="238" class="fs12">帧长 20 ms（320 samples）；RMS ≥ −42 dBFS 记为语音</text>
+        <circle cx="70" cy="264" r="3.5" class="mb"/>
+        <text x="82" y="268" class="fs12">连续静音 ≥ 700 ms → 自然停顿切块（ChunkReason.SILENCE）</text>
+        <circle cx="70" cy="294" r="3.5" class="mb"/>
+        <text x="82" y="298" class="fs12">连续语音 ≥ 25 s → 强制切块（ChunkReason.MAX_LENGTH）</text>
+        <circle cx="70" cy="324" r="3.5" class="mb"/>
+        <text x="82" y="328" class="fs12">边界回带 250 ms 重叠；有效语音 &lt; 300 ms 视为噪声丢弃</text>
+        <circle cx="70" cy="354" r="3.5" class="ma"/>
+        <text x="82" y="358" class="fs12">静音 ≥ 3 s → 记入下一块 precedingSilenceMs，可触发翻译</text>
+        <rect class="c-soft st-line sw1" x="60" y="378" width="516" height="30" rx="9"/>
+        <text x="72" y="398" class="fs105 t2">flush(reason)：MANUAL 手动切块 / SESSION_END 结束会议时立即产出剩余段</text>
+
+        <!-- Panel: Translation triggers -->
+        <rect class="c-card st-line sw13" x="616" y="160" width="544" height="262" rx="20"/>
+        <text x="636" y="189" class="fs135 b">TranslationTriggerPolicy · 触发条件</text>
+        <text x="1140" y="189" class="fs10 t3 end">任一满足即入队</text>
+
+        <rect class="c-brand st-b sw12" x="636" y="206" width="246" height="76" rx="15"/>
+        <text x="652" y="230" class="fs125 b ib">① 句末标点</text>
+        <text x="652" y="249" class="fs105 t2">text 末尾为 。！？ . ! ?</text>
+        <text x="652" y="265" class="fs95 t3 mono">shouldTranslateAfterChunk = true</text>
+
+        <rect class="c-brand st-b sw12" x="894" y="206" width="246" height="76" rx="15"/>
+        <text x="910" y="230" class="fs125 b ib">② 累计字符 ≥ 100</text>
+        <text x="910" y="249" class="fs105 t2">待翻译累积达到阈值</text>
+        <text x="910" y="265" class="fs95 t3 mono">maxAccumulatedChars = 100</text>
+
+        <rect class="c-amber st-a sw12" x="636" y="292" width="246" height="76" rx="15"/>
+        <text x="652" y="316" class="fs125 b iam">③ 长静音 ≥ 3 s</text>
+        <text x="652" y="335" class="fs105 t2">块前置静音达到 longSilenceMs</text>
+        <text x="652" y="351" class="fs95 t3 mono">precedingSilenceMs ≥ 3000</text>
+
+        <rect class="c-violet st-v sw12" x="894" y="292" width="246" height="76" rx="15"/>
+        <text x="910" y="316" class="fs125 b ivi">④ 手动「翻译当前段落」</text>
+        <text x="910" y="335" class="fs105 t2">AppActions.requestTranslateNow()</text>
+        <text x="910" y="351" class="fs95 t3">任意时刻可强制进入翻译窗口</text>
+
+        <text x="636" y="394" class="fs105 t3">翻译开关关闭 / EngineMode = ASR_ONLY 时全部忽略；同一窗口内多次触发合并处理</text>
+
+        <!-- Bottom: window & writeback -->
+        <text x="40" y="478" class="fs13 b">翻译窗口与译文回填</text>
+        <text x="172" y="478" class="fs11 t3">（手机端切换模式；常驻模式跳过「窗口」，直接异步翻译）</text>
+
+        <rect class="c-amber st-a sw12" x="40" y="492" width="204" height="52" rx="14"/>
+        <text x="142" y="513" class="fs125 b mid">Pending 待翻译</text>
+        <text x="142" y="531" class="fs10 t2 mid">TranslationState.PENDING</text>
+        <path class="edge" d="M248,518 H264" marker-end="url(#m2g)"/>
+
+        <rect class="c-soft st-ls sw12" x="269" y="492" width="204" height="52" rx="14"/>
+        <text x="371" y="513" class="fs125 b mid">进入翻译窗口</text>
+        <text x="371" y="531" class="fs10 t2 mid">在途块完成后释放 ASR</text>
+        <path class="edge" d="M477,518 H493" marker-end="url(#m2v)"/>
+
+        <rect class="c-violet st-v sw12" x="498" y="492" width="204" height="52" rx="14"/>
+        <text x="600" y="513" class="fs125 b ivi mid">加载 Hy-MT3</text>
+        <text x="600" y="531" class="fs10 t2 mid">load(mtSpec) · mmap · nCtx 2048</text>
+        <path class="edge" d="M706,518 H722" marker-end="url(#m2v)"/>
+
+        <rect class="c-violet st-v sw12" x="727" y="492" width="204" height="52" rx="14"/>
+        <text x="829" y="513" class="fs125 b ivi mid">逐句翻译</text>
+        <text x="829" y="531" class="fs10 t2 mid">translate(text, targetLang)</text>
+        <path class="edge" d="M935,518 H951" marker-end="url(#m2g)"/>
+
+        <rect class="c-green st-g sw12" x="956" y="492" width="204" height="52" rx="14"/>
+        <text x="1058" y="513" class="fs125 b ign mid">译文回填</text>
+        <text x="1058" y="531" class="fs10 t2 mid">Segment.translation · DONE</text>
+      </svg>
+    </div>
+    <span class="scroll-tip">← 左右滑动查看完整图表 →</span>
+    <figcaption><span class="fig-no">图 2</span><b>音频管线与翻译触发。</b>Qwen3-ASR 在 transcribe.cpp 中为离线批处理路径（<code>streaming: false</code>），因此 ReMeet 用「VAD 停顿切块 + 逐块转写」实现句段级增量转写：每块产出一个 <code>TranscriptSegment</code>（<code>isFinal = true</code>），语言标签跟随该块检测结果。</figcaption>
+  </figure>
+
+  <div class="notes">
+    <ul class="legend">
+      <li><i class="lb"></i>蓝色：采集 / 分块 / ASR 主链路</li>
+      <li><i class="la"></i>琥珀：长静音与待翻译状态</li>
+      <li><i class="lv"></i>紫色：Hy-MT3 翻译与手动触发</li>
+      <li><i class="lg"></i>绿色：译文回填完成</li>
+    </ul>
+    <ol class="points">
+      <li><b>切块不丢词。</b>静音 700 ms 在自然停顿处成块；连续讲话 25 s 强制切块；新块开头回带 250 ms 重叠，减少边界截断。</li>
+      <li><b>过滤噪声。</b>块内有效语音不足 300 ms 直接丢弃，不产生无意义的 Segment。</li>
+      <li><b>长静音即翻译信号。</b>连续静音达到 3 s 时，静音时长写入下一块（或 flush 块）的 <code>precedingSilenceMs</code>，编排器据此进入翻译窗口（受 <code>autoTranslateOnSilence</code> 控制）。</li>
+      <li><b>句末与阈值。</b>句子以 <code>。！？.!?</code> 结束即触发；未出现标点则累计约 100 字符后触发；用户也可随时点「翻译当前段落」。</li>
+      <li><b>窗口内批处理。</b>同一次窗口合并所有待翻译句：加载一次 MT，逐句翻译并立即回填（<code>PENDING → TRANSLATING → DONE</code>），再释放 MT、重载 ASR。</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============================================================
+     03 手机端切换时序
+     ============================================================ -->
+<section class="sec" id="handoff">
+  <header class="sec-head">
+    <span class="no">03</span>
+    <div>
+      <h2>手机端模型切换时序</h2>
+      <p class="lead">7B 翻译模型（5.15 GB）无法与 ASR 同时常驻手机内存。触发翻译后，<code>ModelLifecycleManager</code> 严格执行 <code>Development.md §4.4</code> 的五步协议：停止新块 → 等待在途转写 → 释放 ASR → 加载 Hy-MT3 并批量翻译 → 释放 MT、重载 ASR 并补转写。窗口期间<strong>采集不中断，PCM 持续缓冲</strong>，恢复后补转写，不丢句。</p>
+    </div>
+  </header>
+
+  <figure class="figure dg-fig">
+    <div class="canvas">
+      <svg class="dg" viewBox="0 0 1200 762" role="img" aria-labelledby="f3t">
+        <title id="f3t">图 3 手机端模型切换时序图</title>
+        <defs>
+          <marker id="m3g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path class="m3" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+
+        <!-- header boxes -->
+        <rect class="c-brand st-b sw14" x="25" y="20" width="190" height="46" rx="13"/>
+        <text x="120" y="41" class="fs13 b mid">UI / AppController</text>
+        <text x="120" y="56" class="fs95 t3 mid">StateFlow&lt;AppUiState&gt;</text>
+
+        <rect class="c-soft st-ls sw14" x="255" y="20" width="190" height="46" rx="13"/>
+        <text x="350" y="41" class="fs12 b mono mid">MeetingOrchestrator</text>
+        <text x="350" y="56" class="fs95 t3 mid">ModelLifecycleManager 协议</text>
+
+        <rect class="c-brand st-b sw14" x="485" y="20" width="190" height="46" rx="13"/>
+        <text x="580" y="41" class="fs13 b mid">ASR 引擎</text>
+        <text x="580" y="56" class="fs95 t3 mid">Qwen3-ASR-1.7B · JNI</text>
+
+        <rect class="c-violet st-v sw14" x="705" y="20" width="190" height="46" rx="13"/>
+        <text x="800" y="41" class="fs13 b mid">MT 引擎</text>
+        <text x="800" y="56" class="fs95 t3 mid">Hy-MT3-7B · llama.cpp</text>
+
+        <rect class="c-amber st-a sw14" x="925" y="20" width="190" height="46" rx="13"/>
+        <text x="1020" y="41" class="fs13 b mid">PCM 缓冲</text>
+        <text x="1020" y="56" class="fs95 t3 mid">窗口期间持续写入</text>
+
+        <!-- lifelines -->
+        <line class="life" x1="120" y1="66" x2="120" y2="752"/>
+        <line class="life" x1="350" y1="66" x2="350" y2="752"/>
+        <line class="life" x1="580" y1="66" x2="580" y2="752"/>
+        <line class="life" x1="800" y1="66" x2="800" y2="752"/>
+        <line class="life-a" x1="1020" y1="66" x2="1020" y2="752"/>
+
+        <!-- buffering band -->
+        <rect class="c-amber st-a sw13 dash" x="40" y="264" width="1120" height="332" rx="16" fill-opacity=".5"/>
+        <text x="56" y="287" class="fs125 b iam">翻译窗口 · 采集不中断：PCM 帧持续写入缓冲，ASR 恢复后补转写，不丢句</text>
+
+        <!-- A: trigger -->
+        <text x="235" y="96" class="fs115 t2 mid halo">触发翻译：句末标点 · 100 字 · 长静音</text>
+        <path class="edge" d="M120,108 H344" marker-end="url(#m3g)"/>
+
+        <!-- B: self -->
+        <path class="edge" d="M350,138 H392 Q398,138 398,144 V154 Q398,160 392,160 H358" marker-end="url(#m3g)"/>
+        <text x="408" y="146" class="fs115 t2">在途块转写完成</text>
+        <text x="408" y="160" class="fs115 t2">停止派发新块</text>
+
+        <!-- C: release ASR -->
+        <text x="465" y="186" class="fs12 t2 mid halo">① release() 释放 ASR</text>
+        <path class="edge" d="M350,196 H576" marker-end="url(#m3g)"/>
+
+        <!-- D: released -->
+        <text x="465" y="222" class="fs115 t2 mid halo">已释放 · isLoaded = false</text>
+        <path class="edge edge-d" d="M580,232 H354" marker-end="url(#m3g)"/>
+
+        <!-- 6: load MT -->
+        <text x="575" y="300" class="fs12 t2 mid halo">② load(mtSpec) 加载 Hy-MT3-7B</text>
+        <path class="edge" d="M350,310 H796" marker-end="url(#m3g)"/>
+
+        <!-- 7: loaded -->
+        <text x="575" y="336" class="fs115 t2 mid halo">加载完成（切换开销目标 ≤ 3–5 s）</text>
+        <path class="edge edge-d" d="M800,346 H354" marker-end="url(#m3g)"/>
+
+        <!-- 8: translate -->
+        <text x="575" y="378" class="fs12 t2 mid halo">③ translate(batch, targetLang) 逐句翻译</text>
+        <path class="edge" d="M350,388 H796" marker-end="url(#m3g)"/>
+
+        <!-- 9: stream back -->
+        <text x="575" y="414" class="fs115 t2 mid halo">译文分片 → 回填 Segment.translation</text>
+        <path class="edge edge-d" d="M800,424 H354" marker-end="url(#m3g)"/>
+
+        <!-- 10: release MT -->
+        <text x="575" y="454" class="fs12 t2 mid halo">④ release() 释放 MT</text>
+        <path class="edge" d="M350,464 H796" marker-end="url(#m3g)"/>
+
+        <!-- 11: released -->
+        <text x="575" y="490" class="fs115 t2 mid halo">已释放 · 内存归还</text>
+        <path class="edge edge-d" d="M800,500 H354" marker-end="url(#m3g)"/>
+
+        <!-- 12: load ASR -->
+        <text x="465" y="528" class="fs12 t2 mid halo">⑤ load(asrSpec) 重载 ASR</text>
+        <path class="edge" d="M350,538 H576" marker-end="url(#m3g)"/>
+
+        <!-- 13: ASR ready -->
+        <text x="465" y="564" class="fs115 t2 mid halo">ASR 就绪 · isLoaded = true</text>
+        <path class="edge edge-d" d="M580,574 H354" marker-end="url(#m3g)"/>
+
+        <!-- 14: pull buffer -->
+        <text x="685" y="618" class="fs115 t2 mid halo">取回窗口期间缓冲的 PCM 帧</text>
+        <path class="edge" d="M350,628 H1016" marker-end="url(#m3g)"/>
+
+        <!-- 15: transcribe backlog -->
+        <text x="465" y="652" class="fs115 t2 mid halo">transcribeChunk(缓冲块) 补转写</text>
+        <path class="edge" d="M350,662 H576" marker-end="url(#m3g)"/>
+
+        <!-- 16: segments -->
+        <text x="465" y="686" class="fs115 t2 mid halo">补写 Segment · 不丢句</text>
+        <path class="edge edge-d" d="M580,696 H354" marker-end="url(#m3g)"/>
+
+        <!-- 17: back to UI -->
+        <text x="235" y="722" class="fs115 t2 mid halo">恢复 LISTENING · UI 刷新译文</text>
+        <path class="edge" d="M350,732 H124" marker-end="url(#m3g)"/>
+      </svg>
+    </div>
+    <span class="scroll-tip">← 左右滑动查看完整图表 →</span>
+    <figcaption><span class="fig-no">图 3</span><b>手机端切换时序（切换模式 SWITCHING）。</b>实线为调用 / 请求，虚线为返回 / 完成；①–⑤ 对应 <code>Development.md §4.4</code> 的五步。琥珀色区域是翻译窗口：ASR 不驻留，MT 独占，但采集线程与 UI 线程都不阻塞，PCM 帧继续写入缓冲。</figcaption>
+  </figure>
+
+  <div class="notes">
+    <ul class="legend">
+      <li><i class="lb"></i>UI：状态展示与触发</li>
+      <li><i class="ln"></i>Orchestrator：唯一协议执行者</li>
+      <li><i class="lb"></i>ASR：常驻 ↔ 释放 ↔ 重载</li>
+      <li><i class="lv"></i>MT：仅在窗口内驻留</li>
+      <li><i class="la"></i>PCM：窗口期间持续缓冲</li>
+      <li><i class="lh"></i>虚线：返回 / 完成回调</li>
+    </ul>
+    <ol class="points">
+      <li><b>先释放后加载。</b>切换模式下绝不「先加载新模型再释放旧模型」——那会造成双模型同时驻留而在手机上 OOM。</li>
+      <li><b>窗口是原子临界区。</b>切换调用互斥串行；开始前等待在途 <code>transcribeChunk</code> 返回，确保 native 句柄无人再访问后再 <code>release()</code>。</li>
+      <li><b>不丢句的关键。</b>①之后采集回调不再把帧送入 ASR，而是追加到 PCM 缓冲；<code>load(asrSpec)</code> 成功后立刻取回缓冲、重新按 VAD 切块并排队补转写，<code>sequence</code> 继续递增。</li>
+      <li><b>失败恢复。</b>MT 加载失败保留待翻译队列为 <code>PENDING</code> 并回到 <code>LISTENING</code>；翻译中单句失败仅该句置 <code>FAILED</code>；任何路径都先在 <code>finally</code> 中释放 MT，再尽力重载 ASR（重试一次，仍失败才进入 <code>ERROR</code>）。</li>
+      <li><b>内存压力中断。</b>窗口内收到 <code>CRITICAL</code> 级别压力：中止未开始的翻译句、立即释放 MT、重载 ASR，并关闭自动翻译、给出提示。</li>
+      <li><b>常驻模式无此窗口。</b>平板满足 §04 的公式时，<code>withTranslationWindow</code> 检测到 <code>canCoReside() == true</code>，只加载 MT 并执行翻译，不释放 ASR、不缓冲 PCM。</li>
+    </ol>
+  </div>
+</section>
+
+<!-- @@MORE@@ -->
+
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-in">
+    <div class="f-brand">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="2" y="2" width="60" height="60" rx="18" fill="#3482FF"/>
+        <path d="M19 17h26a7 7 0 0 1 7 7v12a7 7 0 0 1-7 7H32l-8 8v-8h-5a7 7 0 0 1-7-7V24a7 7 0 0 1 7-7z" fill="#fff" opacity=".97"/>
+        <rect x="22.6" y="27.4" width="3.6" height="8.6" rx="1.8" fill="#2F7BFF"/>
+        <rect x="28.6" y="23.2" width="3.6" height="16.6" rx="1.8" fill="#2F7BFF"/>
+        <rect x="34.6" y="20.8" width="3.6" height="21.4" rx="1.8" fill="#2F7BFF"/>
+        <rect x="40.6" y="26" width="3.6" height="11.4" rx="1.8" fill="#2F7BFF"/>
+      </svg>
+      <div><b>ReMeet</b><span>离线会议转写与翻译 · 设计总览</span></div>
+    </div>
+    <p>版本 v1.0 · 基于 Development.md 与 docs/ARCHITECTURE.md 实现 · 单文件、零外部依赖，可离线打开。</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var btn = document.getElementById('themeBtn');
+  var modes = ['system', 'light', 'dark'];
+  var labels = { system: '主题：跟随系统', light: '主题：浅色', dark: '主题：深色' };
+  function read() { try { return localStorage.getItem('remeet-theme') || 'system'; } catch (e) { return 'system'; } }
+  function apply(m) {
+    if (m === 'system') { root.removeAttribute('data-theme'); } else { root.setAttribute('data-theme', m); }
+    if (btn) { btn.textContent = labels[m]; btn.setAttribute('aria-label', labels[m] + '（点击切换）'); }
+  }
+  var cur = read();
+  if (modes.indexOf(cur) < 0) { cur = 'system'; }
+  apply(cur);
+  if (btn) {
+    btn.addEventListener('click', function () {
+      cur = modes[(modes.indexOf(cur) + 1) % modes.length];
+      try { localStorage.setItem('remeet-theme', cur); } catch (e) {}
+      apply(cur);
+    });
+  }
+})();
+</script>
+</body>
+</html>

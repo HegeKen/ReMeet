@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 应用外部私有目录：exports/ 与 recordings/ 均可分享 -->
+    <external-files-path name="exports" path="exports/" />
+    <external-files-path name="recordings" path="recordings/" />
+    <!-- 应用内部私有目录：录音主文件在 filesDir/recordings/ -->
+    <files-path name="internal_recordings" path="recordings/" />
+</paths>

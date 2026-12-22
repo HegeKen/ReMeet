@@ -1,0 +1,13 @@
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+models/
+third_party/
+!third_party/README.md
+*.part
+*.state
+.DS_Store
