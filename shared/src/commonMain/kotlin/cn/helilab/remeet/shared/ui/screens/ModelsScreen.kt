@@ -60,7 +60,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.icon.symbol.Translate
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
@@ -265,7 +264,7 @@ private fun ModelGrid(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .glassSurface(shape = GlassShape(22.dp), shadow = GlassShadows.Low)
+                    .glassSurface(shape = GlassShape(22.dp), shadow = null)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -318,7 +317,7 @@ private fun FamilyHeader(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .glassSurface(shape = GlassShape(12.dp), shadow = GlassShadows.Low)
+                .glassSurface(shape = GlassShape(12.dp), shadow = null)
                 .padding(9.dp),
         ) {
             Symbol(
@@ -365,7 +364,7 @@ private fun ModelOverviewPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(26.dp), shadow = GlassShadows.Regular)
+            .glassSurface(shape = GlassShape(26.dp), shadow = null)
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -485,7 +484,7 @@ private fun StorageNoteCard() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(20.dp), shadow = GlassShadows.Low)
+            .glassSurface(shape = GlassShape(20.dp), shadow = null)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -524,7 +523,7 @@ private fun ModelCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = shape, shadow = GlassShadows.Low)
+            .glassSurface(shape = shape, shadow = null)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

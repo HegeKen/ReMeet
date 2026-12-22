@@ -61,7 +61,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -186,7 +185,7 @@ private fun StatusHeader(meeting: MeetingUiState, state: AppUiState) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(24.dp), shadow = GlassShadows.Regular)
+            .glassSurface(shape = GlassShape(24.dp), shadow = null)
             .padding(16.dp),
     ) {
         Row(
@@ -293,7 +292,7 @@ private fun ImportingIndicator(state: AppUiState) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(22.dp), shadow = GlassShadows.Low)
+            .glassSurface(shape = GlassShape(22.dp), shadow = null)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -464,7 +463,7 @@ private fun MemoryWarning(state: AppUiState) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(18.dp), shadow = GlassShadows.Low)
+            .glassSurface(shape = GlassShape(18.dp), shadow = null)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Text(
@@ -549,7 +548,7 @@ private fun SegmentCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = shape, shadow = GlassShadows.Low)
+            .glassSurface(shape = shape, shadow = null)
             .background(if (highlighted) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

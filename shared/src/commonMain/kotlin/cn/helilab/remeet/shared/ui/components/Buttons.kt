@@ -24,7 +24,6 @@ import cn.helilab.remeet.shared.ui.theme.glassSurface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** [ActionButton] 的配色系列。 */
@@ -65,7 +64,7 @@ fun ActionButton(
             .clip(shape)
             .then(
                 if (enabled) {
-                    Modifier.glassSurface(shape = shape, shadow = GlassShadows.Low)
+                    Modifier.glassSurface(shape = shape, shadow = null)
                 } else {
                     Modifier.background(fill, shape)
                 },

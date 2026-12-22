@@ -63,7 +63,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Pause
 import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Recent
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.theme.LocalContentColor
@@ -192,7 +191,7 @@ private fun SessionListItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = shape, shadow = GlassShadows.Low)
+            .glassSurface(shape = shape, shadow = null)
             .background(
                 if (selected) scheme.primary.copy(alpha = 0.12f) else Color.Transparent,
             )
@@ -353,7 +352,7 @@ private fun SessionHeaderCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(24.dp), shadow = GlassShadows.Regular)
+            .glassSurface(shape = GlassShape(24.dp), shadow = null)
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -414,7 +413,7 @@ private fun PlaybackCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(22.dp), shadow = GlassShadows.Low)
+            .glassSurface(shape = GlassShape(22.dp), shadow = null)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -496,7 +495,7 @@ private fun ExportToolsCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(22.dp), shadow = GlassShadows.Low)
+            .glassSurface(shape = GlassShape(22.dp), shadow = null)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -630,7 +629,7 @@ private fun HistorySegmentCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(shape = shape, shadow = GlassShadows.Low)
+            .glassSurface(shape = shape, shadow = null)
             .background(if (highlighted) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -15,7 +15,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import cn.helilab.remeet.shared.ui.theme.glassSurface
 
@@ -64,7 +63,7 @@ fun SectionCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassSurface(shape = GlassShape(22.dp), shadow = GlassShadows.Low)
+                .glassSurface(shape = GlassShape(22.dp), shadow = null)
                 .padding(contentPadding),
             content = content,
         )

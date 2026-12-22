@@ -18,7 +18,6 @@ import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassMaterial
 import top.yukonga.miuix.kmp.material.GlassMaterials
 import top.yukonga.miuix.kmp.material.GlassShadow
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -40,29 +39,38 @@ val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
  * 在 API < 33 或预览中没有 Backdrop 时，自动退化为不透明的 `surfaceContainer` 填充。
  *
  * 注意：`glassPanel` 自己已完成形状裁剪，**不要在它后面再接 `.clip(shape)`**。
- * `GlassShape` 的连续圆角轮廓与 `Modifier.clip` 的普通圆角轮廓不同，二次裁剪会在
- * 左上角等位置露出一块页面底色（白缺口）。
+ * `GlassShape` 的 continuous-corner 轮廓与 `Modifier.clip` 的普通圆角不同，可能让角部
+ * 漏出页面底色；因此这里统一把形状转为标准圆角（smoothing = 0）。
+ *
+ * 默认不画投影：`GlassShadows` 是实打实的深色扩散阴影，会在每张卡片的四周 / 圆角之外
+ * 形成一圈灰黑晕（用户反馈的“异常背景色”）。确实需要投影时再显式传入 [shadow]。
  */
 @Composable
 fun Modifier.glassSurface(
     shape: GlassShape = GlassShape(24.dp),
-    shadow: GlassShadow? = GlassShadows.Low,
+    shadow: GlassShadow? = null,
     shading: Boolean = true,
     material: GlassMaterial? = null,
 ): Modifier {
     val backdrop = LocalGlassBackdrop.current
     val dark = isDarkColorScheme()
     val scheme = MiuixTheme.colorScheme
+    // 统一用标准圆角（smoothing = 0），避免 continuous-corner 轮廓与普通圆角不一致。
+    val roundShape = if (shape.smoothing == 0f) {
+        shape
+    } else {
+        GlassShape(shape.topStart, shape.topEnd, shape.bottomEnd, shape.bottomStart, smoothing = 0f)
+    }
     return this.glassPanel(
         backdrop = backdrop,
-        shape = shape,
+        shape = roundShape,
         style = GlassDefaults.style(dark),
         material = material ?: GlassMaterials.puredThinGlass(dark),
         stroke = GlassEdgeStrokes.forTheme(dark),
         shadow = shadow,
         shading = shading,
         fallback = Modifier
-            .clip(shape)
+            .clip(roundShape)
             .background(scheme.surfaceContainer.copy(alpha = 0.94f)),
     )
 }

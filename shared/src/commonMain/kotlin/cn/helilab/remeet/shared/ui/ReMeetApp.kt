@@ -46,7 +46,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.Store
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -271,7 +270,7 @@ private fun ToastCard(text: String) {
         Box(
             modifier = Modifier
                 .widthIn(max = 460.dp)
-                .glassSurface(shape = GlassShape(18.dp), shadow = GlassShadows.Regular)
+                .glassSurface(shape = GlassShape(18.dp), shadow = null)
                 .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
             Text(
@@ -294,7 +293,7 @@ private fun StatusBanner(text: String) {
     ) {
         Box(
             modifier = Modifier
-                .glassSurface(shape = GlassShape(16.dp), shadow = GlassShadows.Low)
+                .glassSurface(shape = GlassShape(16.dp), shadow = null)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             Text(
@@ -317,7 +316,7 @@ private fun InitializingOverlay() {
     ) {
         Box(
             modifier = Modifier
-                .glassSurface(shape = GlassShape(16.dp), shadow = GlassShadows.Low)
+                .glassSurface(shape = GlassShape(16.dp), shadow = null)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             Text(

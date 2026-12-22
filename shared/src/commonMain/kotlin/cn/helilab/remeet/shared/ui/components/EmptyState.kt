@@ -19,7 +19,6 @@ import cn.helilab.remeet.shared.ui.theme.glassSurface
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
@@ -44,7 +43,7 @@ fun EmptyStateCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .glassSurface(shape = GlassShape(24.dp), shadow = GlassShadows.Regular)
+            .glassSurface(shape = GlassShape(24.dp), shadow = null)
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
