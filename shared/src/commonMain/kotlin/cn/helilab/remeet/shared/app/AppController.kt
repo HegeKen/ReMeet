@@ -436,33 +436,6 @@ class AppController(
         }
     }
 
-    /**
-     * 调试 / 诊断用途：不经过麦克风，把一段 16 kHz 单声道 PCM 当作采集帧送入会话编排器。
-     * 用于在没有真实语音输入的环境下验证 ASR → 翻译 → 历史 的完整链路。
-     */
-    fun debugRunAudio(title: String?, pcm: ShortArray) {
-        val launch = buildSessionLaunch(title) ?: return
-        val session = launch.session
-        if (session.id.isEmpty()) return
-        activeSessionId = session.id
-        orchestrator.start(session, launch.asrSpec, launch.mtSpec, settings)
-        scope.launch {
-            val frameSize = 320
-            var offset = 0
-            var frames = 0
-            while (offset < pcm.size) {
-                val end = minOf(offset + frameSize, pcm.size)
-                orchestrator.onAudioFrame(pcm.copyOfRange(offset, end))
-                offset = end
-                frames++
-                if (frames % 16 == 0) kotlinx.coroutines.yield()
-            }
-            // 给编排器一点时间落盘正在进行的推理，然后按正常流程结束（含剩余块补转写与最终翻译）
-            kotlinx.coroutines.delay(300)
-            stopMeeting()
-        }
-    }
-
     private data class SessionLaunch(
         val session: MeetingSession,
         val asrSpec: ModelSpec,

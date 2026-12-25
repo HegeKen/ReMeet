@@ -3,7 +3,6 @@ package cn.helilab.remeet.app
 import android.Manifest
 import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -28,7 +27,7 @@ import cn.helilab.remeet.shared.ui.ReMeetApp
  * - 进程级 [AppGraph.controller] 通过 [AppViewModel] 适配给 Compose（状态单一来源）；
  * - 旋转 / 分屏 / 字体等配置变更由 Manifest 的 `configChanges` 自行处理，不重建 Activity；
  * - `onTrimMemory` 映射为 [MemoryPressureLevel] 转发给控制器（文档 §7.4）；
- * - 启动时申请 RECORD_AUDIO（必需）与 POST_NOTIFICATIONS（Android 13+，可选）。
+ * - 启动时仅申请 RECORD_AUDIO（必需）。
  */
 class MainActivity : ComponentActivity() {
 
@@ -132,11 +131,6 @@ class MainActivity : ComponentActivity() {
         val missing = buildList {
             if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
                 add(Manifest.permission.RECORD_AUDIO)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !hasPermission(Manifest.permission.POST_NOTIFICATIONS)
-            ) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
         if (missing.isNotEmpty()) {

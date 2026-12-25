@@ -172,6 +172,15 @@ adb install -r androidApp/build/outputs/apk/debug/*.apk
 ./gradlew :shared:testAndroidHostTest
 ```
 
+发布构建（正式签名，需要本地 `keystore.properties` 或 CI 环境变量）：
+
+```bash
+./gradlew :androidApp:assembleRelease
+# 产物位于 androidApp/build/outputs/apk/release/androidApp-release.apk
+```
+
+推送 `v*` tag 会触发 [.github/workflows/release.yml](.github/workflows/release.yml) 自动运行单测、构建签名 APK 并发布 GitHub Release。签名配置、Secrets 上传、发布检查清单与酷安上架素材见 [docs/RELEASE.md](docs/RELEASE.md)。
+
 ---
 
 ## 模型准备
@@ -306,6 +315,8 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 ---
 
 ## 隐私声明
+
+完整隐私政策见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 
 - **完全离线推理**：ASR 与 MT 均在本机 CPU 上运行，不调用任何云端推理接口；音频、转写文本、译文与会话历史仅保存在应用私有目录（`filesDir`）。
 - **网络仅用于模型下载**：`INTERNET` / `ACCESS_NETWORK_STATE` 权限只服务于「模型管理」中显式发起的模型下载（hf-mirror / HuggingFace）；不进行遥测、统计或广告上报。

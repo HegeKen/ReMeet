@@ -1,8 +1,8 @@
 {
   "androidApp/build.gradle.kts": {
-    "mtime": 1797957718.677306,
-    "seen": 1797963137.042382,
-    "ast_hash": "cb74d98445007a26b56c75d5484760a9",
+    "mtime": 1798180872.3325632,
+    "seen": 1798181081.19219,
+    "ast_hash": "7de6d3503d1e388173ed6b3ab2dc65f7",
     "semantic_hash": ""
   },
   "androidApp/src/main/kotlin/cn/helilab/remeet/app/AppGraph.kt": {
@@ -12,15 +12,15 @@
     "semantic_hash": ""
   },
   "androidApp/src/main/kotlin/cn/helilab/remeet/app/MainActivity.kt": {
-    "mtime": 1797964944.5964494,
-    "seen": 1797966677.771887,
-    "ast_hash": "95410325c07fe20e77d354d820abcd29",
+    "mtime": 1798180828.4908245,
+    "seen": 1798181081.192194,
+    "ast_hash": "2b930d4af63c21ab276646a2fe79b150",
     "semantic_hash": ""
   },
   "androidApp/src/main/kotlin/cn/helilab/remeet/app/ReMeetApplication.kt": {
-    "mtime": 1797957232.9233267,
-    "seen": 1797963137.0423849,
-    "ast_hash": "d8cf9de9da9ba59d26be438c4dddea96",
+    "mtime": 1798180823.296933,
+    "seen": 1798181081.192194,
+    "ast_hash": "6014d6215d33b39ad4fbf0f00f0a3135",
     "semantic_hash": ""
   },
   "build.gradle.kts": {
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "shared/src/commonMain/kotlin/cn/helilab/remeet/shared/app/AppController.kt": {
-    "mtime": 1797966048.1859937,
-    "seen": 1797966677.771897,
-    "ast_hash": "ad182258dff1d0aa5bc1720cb24367fd",
+    "mtime": 1798180824.3403478,
+    "seen": 1798181081.1922061,
+    "ast_hash": "e1fb8f30a737fb6146bb74e81791afd7",
     "semantic_hash": ""
   },
   "shared/src/commonMain/kotlin/cn/helilab/remeet/shared/app/AppViewModel.kt": {
@@ -408,9 +408,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1797965328.3260753,
-    "seen": 1797966677.771914,
-    "ast_hash": "91cda4eaebbcdafcfc3abb6538c3e9d2",
+    "mtime": 1798181075.4371037,
+    "seen": 1798181081.192226,
+    "ast_hash": "6e3405acb89e24d883ae5f03569c2f1c",
     "semantic_hash": ""
   },
   "docs/ARCHITECTURE.md": {
@@ -624,9 +624,39 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1797965382.5076666,
-    "seen": 1797966677.771913,
-    "ast_hash": "5acbb9be0ad83f8e3443bbc81bb4f457",
+    "mtime": 1798181077.0416498,
+    "seen": 1798181081.192225,
+    "ast_hash": "264f170094da40450561433da4eea00d",
+    "semantic_hash": ""
+  },
+  ".vscode/settings.json": {
+    "mtime": 1798180836.9903884,
+    "seen": 1798181081.1921868,
+    "ast_hash": "aad9f443819fc42a1ce5f3729b858b68",
+    "semantic_hash": ""
+  },
+  "scripts/upload_release_secrets.sh": {
+    "mtime": 1798181047.274186,
+    "seen": 1798181081.1921978,
+    "ast_hash": "38825870428e97afd6aa35fd524b8e06",
+    "semantic_hash": ""
+  },
+  ".github/workflows/release.yml": {
+    "mtime": 1798181045.2763934,
+    "seen": 1798181081.192224,
+    "ast_hash": "b12164276b1edf4b3db1fb78548f49a5",
+    "semantic_hash": ""
+  },
+  "docs/PRIVACY.md": {
+    "mtime": 1798181057.6520977,
+    "seen": 1798181081.192228,
+    "ast_hash": "f637d3a4b389b3643a596ab2af10df28",
+    "semantic_hash": ""
+  },
+  "docs/RELEASE.md": {
+    "mtime": 1798181067.2453165,
+    "seen": 1798181081.192228,
+    "ast_hash": "762cb2b19854855fb30f6f322ea93e96",
     "semantic_hash": ""
   }
 }

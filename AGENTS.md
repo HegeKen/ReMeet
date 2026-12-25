@@ -15,35 +15,37 @@ Rules:
 
 ## 项目概览
 
-Monorepo（pnpm workspace 脚本见根 `package.json`）：
+ReMeet — 完全离线的 Android 会议转写与翻译应用（Kotlin Multiplatform + Compose Multiplatform + MIUIX Glass UI）。
 
-- `app/web/` — 前端站点（Nuxt 4，SPA 消费 `https://api.miuier.com/api`），部署于 hub.miuier.com。
-- `app/admin/` — 管理后台（Nuxt 4，端口 3100，`ssr: false`），直连 MySQL（`miroms` 库），数据访问层在 `app/admin/server/utils/db.ts`，数据自查引擎在 `server/utils/checker.ts`。
-- `data/` — ROM 数据仓库，**git submodule**（HegeKen/miroms，部署于 api.miuier.com）。其内容在子仓库内维护，主仓库只记录 gitlink 指针。
+- `shared/` — KMP 共享模块：`commonMain`（domain / inference 抽象 / audio / model / session / ui）、`androidMain`（JNI 引擎、模型存储、音频采集、导入、回放、导出）、`commonTest`（主机单测）。
+- `androidApp/` — Android 应用入口（包名 `cn.helilab.remeet`，仅 `arm64-v8a`，minSdk 28 / targetSdk 36 / compileSdk 37.2）；预编译 `.so` 在 `src/main/jniLibs/arm64-v8a/`。
+- `native/` — JNI C++ 源码（`mt/llama_jni.cpp`、`asr/transcribe_jni.cpp`）。
+- `scripts/` — `build_native.sh`（重建 `.so`）、`generate_android_icons.py`、`upload_release_secrets.sh`（上传 CI 签名 Secrets）。
+- `third_party/` — 上游源码与预编译静态库（不入库，见 `third_party/README.md`）。
+- `models/` — 本地调试模型缓存（gitignore）。
+- `docs/` — 架构、契约、设计图、截图、隐私政策（`PRIVACY.md`）、发布指南（`RELEASE.md`）。
 - `graphify-out/` — 知识图谱生成物，不要手改。
 
 ## 常用命令
 
 ```bash
-pnpm dev          # 同时启动 web + admin
-pnpm dev:web      # 仅前端（端口 3000）
-pnpm dev:admin    # 仅管理后台（端口 3100）
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
+
+./gradlew :androidApp:assembleDebug          # Debug APK
+./gradlew :androidApp:assembleRelease        # Release APK（正式签名，见 docs/RELEASE.md）
+./gradlew :shared:testAndroidHostTest        # 主机单测（JVM）
+
+./scripts/build_native.sh [asr|mt]           # 重建原生库（NDK 27.1）
 ```
 
-管理后台修改后建议做类型检查（Nuxt 项目 tsc 走 `.nuxt` 生成的 tsconfig）：
+## 发布
 
-```bash
-cd app/admin && ../../node_modules/.bin/tsc --noEmit -p tsconfig.json
-```
+- 签名：`keystore.properties` + `keystore/remeet-release.jks`（均已 gitignore，不入库）；CI 通过 GitHub Secrets 注入。
+- 推送 `v*` tag 触发 `.github/workflows/release.yml`：单测 → 构建签名 APK → 校验签名 → 创建 GitHub Release。
+- 完整流程、检查清单与酷安上架素材见 `docs/RELEASE.md`；隐私政策见 `docs/PRIVACY.md`。
 
-## 提交规范
+## 约定
 
-- 提交消息需带项目前缀（`[admin]` / `[web]` / `[data]` / `[root]`），详见 `.trae/rules/git-commit-message.md`。
-- 改动 `data/` 时需**两步提交**：先在 `data/` 子仓库内提交，再回到主仓库提交子模块指针更新。
-- 文档/知识图谱相关改动同样遵守前缀规则（`[root]`）。
-
-## 文档
-
-- 项目总览：`README.md`
-- 管理后台：`app/admin/README.md`
-- 数据仓库（API 格式 / 表结构 / 脚本）：`data/README.md`
+- 包名 `cn.helilab.remeet`；JNI 符号与 `NativeBindings.kt` 所在的 `cn.helilab.remeet.shared.inference` 包对应，改动需同步 `native/` 并重建 `.so`。
+- 隐私承诺：无云端推理、无统计/广告 SDK，网络仅用于模型下载；任何网络行为变更需同步更新 `docs/PRIVACY.md` 与 README 隐私声明。
+- 文档：项目总览 `README.md`、技术设计 `Development.md`、架构 `docs/ARCHITECTURE.md`、契约 `docs/CONTRACTS.md`。
