@@ -368,7 +368,7 @@ class AppController(
         // 回调：取消 / 无法解码 → null；成功 → 已重采样为 16 kHz 单声道 PCM。
         services.audioImportService.pickAudio { picked ->
             if (picked == null) {
-                showToast("未导入音频（已取消或无法解码）")
+                showToast("未导入文件（已取消或无法解码，或音轨超过 3 小时上限）")
             } else {
                 beginImport(picked)
             }
@@ -377,7 +377,7 @@ class AppController(
 
     private fun beginImport(picked: PickedAudio) {
         if (picked.pcm.isEmpty()) {
-            showToast("音频为空，无法导入")
+            showToast("音轨为空，无法导入")
             return
         }
         // 会议名统一为开始日期-时间（不再用导入音频的文件名）。

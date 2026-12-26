@@ -129,11 +129,11 @@ fun MeetingScreen(
         if (segments.isEmpty()) {
             EmptyStateCard(
                 icon = if (state.importing) MiuixIcons.Symbol.Import else MiuixIcons.Symbol.Mic,
-                title = if (state.importing) "正在转写导入的会议录音" else "还没有转写内容",
+                title = if (state.importing) "正在转写导入的文件" else "还没有转写内容",
                 message = when {
                     state.importing -> "正在本地语音转文字，完成后会自动生成会议记录并保存到「历史」。"
                     meeting.isRecording -> "正在聆听，开口说话后这里会实时出现转写文本。"
-                    else -> "开始一场会议，或导入一段会议录音；ReMeet 会在本地把语音转成文字并翻译。"
+                    else -> "开始一场会议，或导入音频/视频文件；ReMeet 会在本地把语音转成文字并翻译。"
                 },
                 secondaryText = meeting.errorMessage,
             )

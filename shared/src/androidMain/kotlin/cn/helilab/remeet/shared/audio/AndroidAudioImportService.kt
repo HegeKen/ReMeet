@@ -23,8 +23,9 @@ import kotlin.math.roundToInt
 /**
  * Android 会议录音导入（Storage Access Framework）：
  *
- *  - `ACTION_OPEN_DOCUMENT` 打开系统文档选择器，用户可挑选 WAV / MP3 / M4A / OGG / FLAC 等；
- *  - `MediaExtractor` 选择音轨，`MediaCodec` 解码为 PCM；
+ *  - `ACTION_OPEN_DOCUMENT` 打开系统文档选择器，用户可挑选音频（WAV / MP3 / M4A / OGG / FLAC …）
+ *    或视频（MP4 / MOV / MKV / 3GP …）；视频文件只取其音轨，视频画面被忽略；
+ *  - `MediaExtractor` 选第一条音轨，`MediaCodec` 解码为 PCM；
  *  - 多声道下混为单声道，并线性重采样为 16 kHz（SpeechChunker / ASR 需要）；
  *  - 结果交给 `AppController` 走与实时会议相同的 VAD → ASR → 翻译 → 历史落盘链路。
  *
@@ -65,7 +66,10 @@ class AndroidAudioImportService(
         pendingCallback = onPicked
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/*"
+            // 同时放行音频与视频：视频文件只取音轨（decode 内 MediaExtractor 选 audio/* 轨）。
+            // 用 `*/*` + EXTRA_MIME_TYPES 才能让系统选择器同时列出音视频文件。
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -120,6 +124,18 @@ class AndroidAudioImportService(
                 return null
             }
             extractor.selectTrack(trackIndex)
+
+            // 视频文件可能很长：解码后 PCM 全量驻留内存（16 kHz mono PCM16 ≈ 1.9 MB/分钟，
+            // 3 小时 ≈ 345 MB），中端手机有 OOM 风险。以音轨时长为门槛提前拒绝，
+            // 避免解码到一半才崩溃丢失全部进度。
+            val durationUs = runCatching { inputFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+            val trackDurationMs = durationUs / 1000L
+            if (trackDurationMs > MAX_IMPORT_DURATION_MS) {
+                val minutes = trackDurationMs / 60_000L
+                val limitMin = MAX_IMPORT_DURATION_MS / 60_000L
+                Log.w(TAG, "音轨过长（${minutes} 分钟 > 上限 ${limitMin} 分钟），拒绝导入：$displayName")
+                return null
+            }
 
             val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return null
             codec = MediaCodec.createDecoderByType(mime)
@@ -333,5 +349,7 @@ class AndroidAudioImportService(
         const val TAG = "ReMeetImport"
         const val TARGET_SAMPLE_RATE = 16_000
         const val TIMEOUT_US = 10_000L
+        /** 导入音轨时长上限：超过则拒绝解码，避免全量 PCM 驻留内存导致 OOM。3 小时。 */
+        const val MAX_IMPORT_DURATION_MS = 3L * 60 * 60 * 1000
     }
 }

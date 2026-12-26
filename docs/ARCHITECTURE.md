@@ -328,7 +328,7 @@ interface PlatformServices {
 #### 会议记录订正与导出（扩展）
 
 - `AndroidDocumentExportService`：SAF 导出 —— `Intent.ACTION_CREATE_DOCUMENT` 新建文档（`EXTRA_TITLE` + MIME）或 `Intent.ACTION_OPEN_DOCUMENT` 选中已有文档做「保存替换」（`overwriteExisting=true`）；ActivityResult 返回 `content://` URI 后由 `ContentResolver.openOutputStream(uri, "wt")` 截断写入文本 / 复制 WAV（wt 抛错/返回 null 时回退 w）。这样不会让 DocumentsUI 在覆盖场景下偷偷生成 “(1)” 副本。同一时刻只允许一个待处理请求。`MainActivity` 通过同一个 `attachLauncher` 注入 `ActivityResultLauncher`，与 `AndroidFileExportService` 的分享路径并存。
-- `AndroidAudioImportService`：SAF 导入 —— `ACTION_OPEN_DOCUMENT` + `audio/*`，`MediaExtractor` 选音轨、`MediaCodec` 同步解码；支持 16-bit / float / 8-bit 输出，多声道下混 + 线性重采样到 16 kHz 单声道，返回 `PickedAudio(displayName, pcm, durationMs)`。
+- `AndroidAudioImportService`：SAF 导入 —— `ACTION_OPEN_DOCUMENT` + `*/*`（`EXTRA_MIME_TYPES = ["audio/*","video/*"]`，支持视频文件，仅取音轨），`MediaExtractor` 选音轨、`MediaCodec` 同步解码；支持 16-bit / float / 8-bit 输出，多声道下混 + 线性重采样到 16 kHz 单声道；音轨时长超 3 小时拒绝解码（防 OOM），返回 `PickedAudio(displayName, pcm, durationMs)`。
 - `AndroidAudioPlaybackService`：MediaPlayer 播放 `files/recordings/<sessionId>.wav`，`StateFlow<AudioPlaybackState>` 暴露 isPlaying / position / duration；150 ms 位置轮询，支持 pause / resume / seekTo / stop。
 - `AppController.importMeeting()` → `beginImport()`：用 `buildSessionLaunch` 复用就绪校验与模型规格；导入 PCM `saveImported` 写成 `<sessionId>.wav`，`orchestrator.start` 后按 25 秒音频窗口喂帧，每窗口后 `orchestrator.syncFrames()`（新增的 `Event.Sync` 背压屏障）等待 ASR 追平；完成后按正常 `stopMeeting()` 落盘并触发订正。`AppUiState.importing/importName/importDurationMs` 驱动会议页「导入转写中」进度。
 - `AppController.togglePlayback/seekPlayback/stopPlayback` 驱动历史页回放；`AppUiState.playback` 是 `AudioPlaybackService.state` 的镜像。点击时间码/拖动 Slider 会 seek，正在播放的 segment 高亮。

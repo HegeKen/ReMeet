@@ -16,3 +16,4 @@ third_party/
 *.state
 .DS_Store
 graphify-out/*
+.workbuddy/*

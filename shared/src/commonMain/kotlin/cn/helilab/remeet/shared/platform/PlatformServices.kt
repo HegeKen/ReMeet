@@ -115,8 +115,9 @@ class PickedAudio(
 )
 
 /**
- * 会议录音导入：通过系统文档选择器（`ACTION_OPEN_DOCUMENT`）挑选音频，
- * 解码 / 重采样为 16 kHz 单声道 PCM16 后交给会议编排器做本地语音转文字。
+ * 会议录音 / 视频导入：通过系统文档选择器（`ACTION_OPEN_DOCUMENT`）挑选音频或视频文件，
+ * 取音轨解码 / 重采样为 16 kHz 单声道 PCM16 后交给会议编排器做本地语音转文字
+ * （视频画面被忽略，只提取音轨）。
  */
 interface AudioImportService {
     /**
