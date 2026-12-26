@@ -10,15 +10,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import cn.helilab.remeet.shared.app.AppViewModel
 import cn.helilab.remeet.shared.domain.MemoryPressureLevel
+import cn.helilab.remeet.shared.domain.ThemeMode
 import cn.helilab.remeet.shared.ui.ReMeetApp
 
 /**
@@ -87,6 +91,19 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.state.collectAsState()
+            // 应用内主题（跟随系统 / 浅色 / 深色）可能与系统当前模式不同；
+            // Activity 声明了 configChanges=uiMode 不会重建，因此需随主题变化主动刷新状态栏图标明暗。
+            val darkTheme = when (state.settings.themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
             ReMeetApp(
                 state = state,
                 actions = viewModel,

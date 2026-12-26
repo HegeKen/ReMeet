@@ -15,3 +15,4 @@ third_party/
 *.part
 *.state
 .DS_Store
+graphify-out/*
