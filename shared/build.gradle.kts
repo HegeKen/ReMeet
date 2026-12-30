@@ -11,7 +11,7 @@ plugins {
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
 
-    androidLibrary {
+    android {
         namespace = "cn.helilab.remeet.shared"
         compileSdk {
             version = release(libs.versions.compileSdk.get().toInt()) {

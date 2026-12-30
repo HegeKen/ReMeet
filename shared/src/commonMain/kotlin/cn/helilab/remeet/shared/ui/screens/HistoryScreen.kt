@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,8 @@ import cn.helilab.remeet.shared.ui.components.relativeOffsetMs
 import cn.helilab.remeet.shared.ui.theme.LocalGlassBackdrop
 import cn.helilab.remeet.shared.ui.theme.glassSurface
 import cn.helilab.remeet.shared.ui.theme.successColor
+import cn.helilab.remeet.shared.ui.theme.warningColor
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -206,13 +209,12 @@ private fun SessionListItem(
                 color = contentColor,
                 modifier = Modifier.weight(1f),
             )
-            if (playing) {
-                StatusPill(text = "播放中", color = scheme.primary)
-            } else {
-                StatusPill(
-                    text = if (session.status == SessionStatus.COMPLETED) "已完成" else "进行中",
-                    color = if (session.status == SessionStatus.COMPLETED) successColor() else scheme.primary,
-                )
+            val untranscribed = session.segments.isEmpty() && session.audioFileName != null
+            when {
+                playing -> StatusPill(text = "播放中", color = scheme.primary)
+                untranscribed -> StatusPill(text = "待转写", color = warningColor())
+                session.status == SessionStatus.COMPLETED -> StatusPill(text = "已完成", color = successColor())
+                else -> StatusPill(text = "进行中", color = scheme.primary)
             }
         }
         Row(
@@ -284,10 +286,21 @@ private fun SessionDetailPane(
             }
         }
 
+        if (session.audioFileName != null && session.segments.isEmpty()) {
+            item {
+                TranscribeRecordingCard(
+                    session = session,
+                    state = state,
+                    actions = actions,
+                )
+            }
+        }
+
         item {
             ExportToolsCard(
                 session = session,
                 actions = actions,
+                busy = state.importing || state.stopping,
                 onExport = { exportRequest = it },
                 onApplyCorrection = { confirmApplyCorrection = true },
                 onDelete = { confirmDelete = true },
@@ -298,8 +311,12 @@ private fun SessionDetailPane(
             item {
                 EmptyStateCard(
                     icon = MiuixIcons.Symbol.Recent,
-                    title = "这场会议没有转写内容",
-                    message = "可能录音时间过短或未检测到语音。",
+                    title = if (session.audioFileName != null) "这场会议仅有录音" else "这场会议没有转写内容",
+                    message = if (session.audioFileName != null) {
+                        "下载语音模型后，可使用上方的「识别转写」生成逐句文稿；录音可随时回放或导出。"
+                    } else {
+                        "可能录音时间过短或未检测到语音。"
+                    },
                 )
             }
         } else {
@@ -499,10 +516,92 @@ private fun PlaybackCard(
     }
 }
 
+/** 仅录音会议在详情页的「补做转写」入口：模型就绪后一键本地转写，未就绪时引导下载。 */
+@Composable
+private fun TranscribeRecordingCard(
+    session: MeetingSession,
+    state: AppUiState,
+    actions: AppActions,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val transcribing = state.transcribingSessionId == session.id
+    val ready = state.readiness.readyForMeeting
+    val busy = state.importing || state.stopping
+    val processedMs = if (transcribing) state.meeting.segments.lastOrNull()?.endMs ?: 0L else 0L
+    val totalMs = state.importDurationMs.coerceAtLeast(1L)
+    val fraction = if (transcribing) {
+        (processedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassSurface(shape = GlassShape(22.dp), shadow = null)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "这场会议仅保存了录音",
+            style = MiuixTheme.textStyles.title4,
+            color = scheme.onSurface,
+        )
+        Text(
+            text = when {
+                transcribing -> "正在本地转写这段录音…"
+                ready -> "语音模型已就绪，可以在这台设备上把录音转成文字（不上传音频）。"
+                else -> "尚未安装语音模型。下载或导入语音模型后，可在这里把这段录音转成文字。"
+            },
+            style = MiuixTheme.textStyles.body2,
+            color = scheme.onSurfaceSecondary,
+        )
+        if (transcribing) {
+            LinearProgressIndicator(
+                progress = fraction,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                height = 6.dp,
+            )
+            Text(
+                text = "${formatDuration(processedMs)} / ${formatDuration(totalMs)}",
+                style = MiuixTheme.textStyles.footnote1,
+                color = scheme.onSurfaceVariantSummary,
+            )
+        }
+        if (ready) {
+            ActionButton(
+                onClick = { actions.transcribeSession(session.id) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !busy,
+                tone = ActionButtonTone.Primary,
+            ) {
+                Text(
+                    text = if (transcribing) "转写中…" else "识别转写",
+                    color = ActionButtonTone.Primary.contentColor(!busy),
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
+        } else {
+            ActionButton(
+                onClick = { actions.navigate(cn.helilab.remeet.shared.domain.AppScreen.MODELS) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !busy,
+                tone = ActionButtonTone.Neutral,
+            ) {
+                Text(
+                    text = "前往下载语音模型",
+                    color = ActionButtonTone.Neutral.contentColor(!busy),
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ExportToolsCard(
     session: MeetingSession,
     actions: AppActions,
+    busy: Boolean,
     onExport: (ExportRequest) -> Unit,
     onApplyCorrection: () -> Unit,
     onDelete: () -> Unit,
@@ -547,12 +646,18 @@ private fun ExportToolsCard(
                     style = MiuixTheme.textStyles.button,
                 )
             }
+            val correctionEnabled = !busy && session.segments.isNotEmpty()
             ActionButton(
                 onClick = { actions.correctSession(session.id) },
                 modifier = Modifier.weight(1f),
+                enabled = correctionEnabled,
                 tone = ActionButtonTone.Primary,
             ) {
-                Text("订正记录", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                Text(
+                    "订正记录",
+                    color = ActionButtonTone.Primary.contentColor(correctionEnabled),
+                    style = MiuixTheme.textStyles.button,
+                )
             }
         }
         if (hasPendingCorrection) {
@@ -576,11 +681,12 @@ private fun ExportToolsCard(
         ActionButton(
             onClick = onDelete,
             modifier = Modifier.fillMaxWidth(),
+            enabled = !busy,
             tone = ActionButtonTone.Danger,
         ) {
             Text(
                 text = "删除这场会议",
-                color = ActionButtonTone.Danger.contentColor(),
+                color = ActionButtonTone.Danger.contentColor(!busy),
                 style = MiuixTheme.textStyles.button,
             )
         }

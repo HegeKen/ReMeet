@@ -22,10 +22,13 @@ import kotlinx.coroutines.flow.StateFlow
 interface MeetingOrchestratorApi {
     val state: StateFlow<MeetingUiState>
 
-    /** 开始一次会议会话。会话中应尽快加载 ASR（若引擎尚未加载）。 */
+    /**
+     * 开始一次会议会话。会话中应尽快加载 ASR（若引擎尚未加载）。
+     * [asrSpec] 为 null 时进入仅录音模式：不加载模型、不转写，只维护录音状态与时长/电平。
+     */
     fun start(
         session: MeetingSession,
-        asrSpec: ModelSpec,
+        asrSpec: ModelSpec?,
         mtSpec: ModelSpec?,
         settings: AppSettings,
     )

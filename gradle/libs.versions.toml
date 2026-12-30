@@ -1,7 +1,7 @@
 [versions]
 # --- Toolchain (与 AutoRunner 已验证的组合对齐；MIUIX 锁定精确版本) ---------
 kotlin = "2.4.20"
-agp = "9.2.1"
+agp = "9.5.3"
 compose-multiplatform = "1.13.0"
 jdk = "21"
 

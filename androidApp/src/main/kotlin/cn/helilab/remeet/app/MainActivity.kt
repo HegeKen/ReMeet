@@ -124,6 +124,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    // API 34 起部分 TRIM_MEMORY_* 常量标记废弃（高等级不再回调），但仍需兼容低版本设备的内存压力回调。
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val pressure = when (level) {
@@ -148,6 +150,12 @@ class MainActivity : ComponentActivity() {
         val missing = buildList {
             if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
                 add(Manifest.permission.RECORD_AUDIO)
+            }
+            // Android 13+ 通知权限：用于展示「会议录音中」的常驻保活通知（拒绝也不影响前台服务运行）。
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                !hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
         if (missing.isNotEmpty()) {

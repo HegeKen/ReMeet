@@ -56,7 +56,7 @@ class MeetingOrchestrator(
 ) : MeetingOrchestratorApi {
 
     private sealed interface Event {
-        class Frame(val pcm: ShortArray) : Event
+        class Frame(val pcm: ShortArray, val db: Float) : Event
         data object Pause : Event
         data object Resume : Event
         data object TranslateNow : Event
@@ -98,6 +98,10 @@ class MeetingOrchestrator(
     @Volatile
     private var autoTranslateSuppressed: Boolean = false
 
+    /** 仅录音模式：未安装语音模型时只录音保存，不加载 ASR、不做分块/转写。 */
+    @Volatile
+    private var recordingOnly: Boolean = false
+
     @Volatile
     private var pendingStop: CompletableDeferred<Unit>? = null
 
@@ -121,7 +125,7 @@ class MeetingOrchestrator(
 
     override fun start(
         session: MeetingSession,
-        asrSpec: ModelSpec,
+        asrSpec: ModelSpec?,
         mtSpec: ModelSpec?,
         settings: AppSettings,
     ) {
@@ -139,6 +143,7 @@ class MeetingOrchestrator(
         dualJobActive = false
         translationFollowUp = false
         pendingStop = null
+        recordingOnly = asrSpec == null
 
         currentSession = session
 
@@ -151,20 +156,26 @@ class MeetingOrchestrator(
 
         _state.update {
             it.copy(
-                phase = SessionPhase.LOADING_ASR,
-                statusMessage = "正在加载语音模型…",
+                phase = if (recordingOnly) SessionPhase.LISTENING else SessionPhase.LOADING_ASR,
+                statusMessage = if (recordingOnly) RECORDING_ONLY_STATUS else "正在加载语音模型…",
                 sessionId = session.id,
                 sessionTitle = session.title,
                 startedAtMs = session.startedAtMs,
+                elapsedMs = 0L,
                 segments = session.segments,
                 translationTarget = session.targetLanguage,
-                translationEnabled = settings.translationEnabled,
+                // 仅录音模式不加载翻译模型，也不触发自动翻译。
+                translationEnabled = if (recordingOnly) false else settings.translationEnabled,
                 isRecording = true,
                 audioLevel = 0f,
                 partialText = null,
                 errorMessage = null,
                 memoryWarning = null,
-                engineMode = if (lifecycle.coResident) EngineMode.CO_RESIDENT else EngineMode.SWITCHING,
+                engineMode = when {
+                    recordingOnly -> EngineMode.RECORDING_ONLY
+                    lifecycle.coResident -> EngineMode.CO_RESIDENT
+                    else -> EngineMode.SWITCHING
+                },
             )
         }
 
@@ -190,10 +201,24 @@ class MeetingOrchestrator(
         val channel = activeChannel ?: return
         if (!active) return
         // 无界队列 + trySend：不阻塞采集线程；拷贝避免采集层复用缓冲区
-        channel.trySend(Event.Frame(frame.copyOf()))
+        val pcm = frame.copyOf()
+        val db = AudioMath.rmsDb(pcm)
+        // 音频电平与已录时长在采集线程直接原子更新：ASR 推理会阻塞消费协程，
+        // 若只在消费循环里更新，会在「录音中 ↔ 转写中」切换时出现电平卡顿、计时停滞。
+        val startedAtMs = currentSession?.startedAtMs
+        val now = clock()
+        val level = AudioMath.levelFromDb(db)
+        _state.update { s ->
+            val elapsed = if (startedAtMs != null) (now - startedAtMs).coerceAtLeast(0L) else s.elapsedMs
+            s.copy(audioLevel = level, elapsedMs = elapsed)
+        }
+        // 仅录音模式不需要 VAD/ASR：帧只用于电平与计时，不入队避免积压内存。
+        if (recordingOnly) return
+        channel.trySend(Event.Frame(pcm, db))
     }
 
     override suspend fun syncFrames() {
+        if (recordingOnly) return
         // 轮询式等待：即使 Stop 先把 channel 关闭，也会在 50ms 内返回而不会永久挂起。
         while (true) {
             if (!active || !acceptingFrames) return
@@ -353,13 +378,16 @@ class MeetingOrchestrator(
             updateState { it.copy(errorMessage = "释放模型失败：${e.message ?: "未知错误"}") }
         }
         currentSession = null
+        recordingOnly = false
         updateState {
             it.copy(
                 phase = SessionPhase.IDLE,
                 statusMessage = "",
+                elapsedMs = 0L,
                 isRecording = false,
                 audioLevel = 0f,
                 partialText = null,
+                engineMode = EngineMode.UNKNOWN,
             )
         }
     }
@@ -371,10 +399,15 @@ class MeetingOrchestrator(
     private suspend fun consume(
         channel: Channel<Event>,
         session: MeetingSession,
-        asrSpec: ModelSpec,
+        asrSpec: ModelSpec?,
         mtSpec: ModelSpec?,
         settings: AppSettings,
     ) {
+        if (asrSpec == null) {
+            consumeRecordingOnly(channel)
+            return
+        }
+        val asr = asrSpec
         val chunker = SpeechChunker()
         val triggerPolicy = TranslationTriggerPolicy()
         var sequence = (session.segments.maxOfOrNull { it.sequence } ?: 0) + 1
@@ -414,10 +447,14 @@ class MeetingOrchestrator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                updateState { it.copy(errorMessage = "本段转写失败：${e.message ?: "未知错误"}") }
+                updateState { it.copy(errorMessage = "$TRANSCRIBE_ERROR_PREFIX：${e.message ?: "未知错误"}") }
                 null
             }
             if (result != null) {
+                // 本段转写成功：清除此前残留的转写错误提示（只清理转写错误，不覆盖翻译/内存错误）。
+                if (_state.value.errorMessage?.startsWith(TRANSCRIBE_ERROR_PREFIX) == true) {
+                    updateState { it.copy(errorMessage = null) }
+                }
                 val text = result.text.trim()
                 if (text.isNotEmpty()) {
                     val initialTranslationState =
@@ -442,7 +479,7 @@ class MeetingOrchestrator(
                         !autoTranslateSuppressed && hasPending()
                     ) {
                         if (triggerPolicy.shouldTranslateAfterChunk(text, priorAccumulated)) {
-                            triggerTranslation(mtSpec, asrSpec)
+                            triggerTranslation(mtSpec, asr)
                             accumulatedChars = pendingCharCount()
                         }
                     }
@@ -462,7 +499,7 @@ class MeetingOrchestrator(
 
         // ① 加载 ASR
         try {
-            lifecycle.ensureAsrLoaded(asrSpec)
+            lifecycle.ensureAsrLoaded(asr)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -497,7 +534,7 @@ class MeetingOrchestrator(
                     val phaseNow = _state.value.phase
                     if (phaseNow == SessionPhase.ERROR || phaseNow == SessionPhase.IDLE) continue@eventLoop
                     val pcm = event.pcm
-                    val db = AudioMath.rmsDb(pcm)
+                    val db = event.db
                     val isSpeech = db >= vadConfig.energyThresholdDb
                     val frameMs = (pcm.size.toLong() * 1000L) / vadConfig.sampleRate
                     if (isSpeech) {
@@ -506,7 +543,6 @@ class MeetingOrchestrator(
                     } else {
                         silenceRunMs += frameMs
                     }
-                    updateState { it.copy(audioLevel = AudioMath.levelFromDb(db)) }
 
                     val chunks = chunker.accept(pcm)
                     for (chunk in chunks) {
@@ -519,7 +555,7 @@ class MeetingOrchestrator(
                         if (settings.autoTranslationWindow && mtSpec != null && translationEnabledNow() &&
                             !autoTranslateSuppressed && hasPending()
                         ) {
-                            triggerTranslation(mtSpec, asrSpec)
+                            triggerTranslation(mtSpec, asr)
                             accumulatedChars = pendingCharCount()
                         }
                     }
@@ -542,7 +578,7 @@ class MeetingOrchestrator(
                     if (!loadFailed) {
                         var ok = true
                         try {
-                            lifecycle.ensureAsrLoaded(asrSpec)
+                            lifecycle.ensureAsrLoaded(asr)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {
@@ -574,7 +610,7 @@ class MeetingOrchestrator(
                     if (!loadFailed) {
                         val mt = mtSpec
                         if (mt != null && hasPending()) {
-                            triggerTranslation(mt, asrSpec)
+                            triggerTranslation(mt, asr)
                             accumulatedChars = pendingCharCount()
                         } else if (mt != null) {
                             // 手动按需翻译：把当前未翻译的段标记为 PENDING 后执行翻译窗口。
@@ -588,7 +624,7 @@ class MeetingOrchestrator(
                                 )
                             }
                             if (hasPending()) {
-                                triggerTranslation(mt, asrSpec)
+                                triggerTranslation(mt, asr)
                                 accumulatedChars = pendingCharCount()
                             }
                         }
@@ -607,12 +643,64 @@ class MeetingOrchestrator(
                         }
                         val mt = mtSpec
                         if (mt != null && translationEnabledNow() && !autoTranslateSuppressed && hasPending()) {
-                            triggerTranslation(mt, asrSpec)
+                            translateBeforeStop(mt, asr)
                         }
                     }
                     break@eventLoop
                 }
             }
+        }
+    }
+
+    /** 仅录音模式的事件循环：不加载 ASR、不做 VAD/转写，只响应暂停/恢复/同步/停止。 */
+    private suspend fun consumeRecordingOnly(channel: Channel<Event>) {
+        loop@ for (event in channel) {
+            when (event) {
+                Event.Pause -> {
+                    updateState {
+                        it.copy(
+                            phase = SessionPhase.PAUSED,
+                            statusMessage = "已暂停",
+                            isRecording = false,
+                            audioLevel = 0f,
+                        )
+                    }
+                }
+                Event.Resume -> {
+                    updateState {
+                        it.copy(
+                            phase = SessionPhase.LISTENING,
+                            statusMessage = RECORDING_ONLY_STATUS,
+                            isRecording = true,
+                        )
+                    }
+                }
+                is Event.Sync -> event.done.complete(Unit)
+                is Event.Stop -> break@loop
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * 结束会议前的收尾翻译：双常驻模式复用后台翻译协程；
+     * 切换模式只执行一次翻译窗口且不再恢复 ASR（随后就会释放全部模型），
+     * 避免「结束并保存」时多进行一次完整的 ASR 卸载/重载而造成长时间卡顿。
+     */
+    private suspend fun translateBeforeStop(mtSpec: ModelSpec, asrSpec: ModelSpec) {
+        if (lifecycle.coResident) {
+            scheduleDualTranslation(mtSpec, asrSpec)
+            return
+        }
+        if (!hasPendingSegments()) return
+        try {
+            lifecycle.withTranslationWindow(mtSpec, asrSpec, restoreAsr = false) {
+                translatePendingSegments()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            updateState { it.copy(errorMessage = "翻译失败：${e.message ?: "未知错误"}") }
         }
     }
 
@@ -627,7 +715,6 @@ class MeetingOrchestrator(
                 phase = SessionPhase.TRANSLATION_WINDOW,
                 statusMessage = "翻译中（已暂停语音识别）…",
                 isRecording = true,
-                audioLevel = 0f,
             )
         }
         try {
@@ -808,6 +895,7 @@ class MeetingOrchestrator(
         active = false
         acceptingFrames = false
         paused = false
+        recordingOnly = false
         val channel = activeChannel
         activeChannel = null
         channel?.close()
@@ -817,9 +905,11 @@ class MeetingOrchestrator(
             it.copy(
                 phase = SessionPhase.IDLE,
                 statusMessage = "",
+                elapsedMs = 0L,
                 isRecording = false,
                 audioLevel = 0f,
                 partialText = null,
+                engineMode = EngineMode.UNKNOWN,
             )
         }
         return finished
@@ -827,6 +917,8 @@ class MeetingOrchestrator(
 
     private companion object {
         const val SAMPLE_RATE = 16_000
+        const val RECORDING_ONLY_STATUS = "仅录音模式：未下载语音模型，录音保存后可稍后转写"
+        const val TRANSCRIBE_ERROR_PREFIX = "本段转写失败"
         const val MEMORY_WARNING_MODERATE = "内存压力：已暂停翻译并释放翻译模型"
         const val MEMORY_WARNING_BACKGROUND = "内存压力升高：已暂停翻译并释放翻译模型"
         const val MEMORY_WARNING_CRITICAL = "内存严重不足：已暂停翻译并释放翻译模型，请结束会议以释放资源"

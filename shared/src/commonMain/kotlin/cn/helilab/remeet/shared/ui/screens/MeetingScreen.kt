@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,8 +41,6 @@ import cn.helilab.remeet.shared.ui.adaptive.pageContentPadding
 import cn.helilab.remeet.shared.ui.components.ActionButton
 import cn.helilab.remeet.shared.ui.components.ActionButtonTone
 import cn.helilab.remeet.shared.ui.components.EmptyStateCard
-import cn.helilab.remeet.shared.ui.components.InfoRow
-import cn.helilab.remeet.shared.ui.components.SectionCard
 import cn.helilab.remeet.shared.ui.components.SectionHeader
 import cn.helilab.remeet.shared.ui.components.StatusPill
 import cn.helilab.remeet.shared.ui.components.TagPill
@@ -58,7 +58,6 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.material.GlassShape
@@ -69,10 +68,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /**
  * 会议页（Glass 版）。
  *
- * - 模型未就绪：显示引导卡片，引导到「模型」页下载 / 侧载 ASR 模型（文档 §7.4）。
+ * - 模型未就绪：仍可「仅录音」，顶部提示下载语音模型后可在历史页补做转写。
  * - 就绪空闲：状态卡、开始 / **导入** 按钮、目标语言、最近的转写。
  * - 进行中：状态胶囊（录音 / 转写 / 翻译窗口 / 暂停）、音频电平、控制栏、分段列表。
- * - 导入录音：`state.importing` 时展示「导入转写中」进度；转写完成后自动保存为会议记录。
+ * - 导入/补转写录音：`state.importing` 时展示转写进度；完成后自动保存会议记录。
  * - 宽屏（[LocalReMeetWindowSize.isWideScreen]）：左原文 / 右译文双栏，共享滚动位置同步滚动。
  */
 @Composable
@@ -83,27 +82,9 @@ fun MeetingScreen(
 ) {
     val padding = pageContentPadding(contentPadding, horizontal = 16.dp, extraBottom = 12.dp)
     val meeting = state.meeting
-    val readiness = state.readiness
-
-    when {
-        !readiness.asrInstalled || !state.nativeInfo.asrAvailable -> {
-            ModelNotReadyCard(
-                modifier = Modifier.padding(padding),
-                nativeAvailable = state.nativeInfo.asrAvailable,
-                onGoModels = { actions.navigate(AppScreen.MODELS) },
-            )
-            return
-        }
-
-        meeting.phase == SessionPhase.MODEL_NOT_READY -> {
-            ModelNotReadyCard(
-                modifier = Modifier.padding(padding),
-                nativeAvailable = state.nativeInfo.asrAvailable,
-                onGoModels = { actions.navigate(AppScreen.MODELS) },
-            )
-            return
-        }
-    }
+    val canTranscribe = state.readiness.readyForMeeting
+    val recordingOnly = meeting.engineMode == EngineMode.RECORDING_ONLY ||
+        (!canTranscribe && !state.importing)
 
     Column(
         modifier = Modifier
@@ -113,13 +94,22 @@ fun MeetingScreen(
     ) {
         StatusHeader(meeting = meeting, state = state)
 
+        if (!canTranscribe && !state.importing && !isSessionActive(meeting.phase) && !state.stopping) {
+            RecordingOnlyNotice(
+                nativeAvailable = state.nativeInfo.asrAvailable,
+                onGoModels = { actions.navigate(AppScreen.MODELS) },
+            )
+        }
+
         if (state.importing) {
             ImportingIndicator(state = state)
         } else {
             ControlBar(meeting = meeting, state = state, actions = actions)
         }
 
-        LanguageBar(meeting = meeting, actions = actions)
+        if (canTranscribe) {
+            LanguageBar(meeting = meeting, actions = actions)
+        }
 
         if (meeting.memoryWarning != null || state.memoryPressure.name != "NONE") {
             MemoryWarning(state = state)
@@ -127,12 +117,21 @@ fun MeetingScreen(
 
         val segments = meeting.segments
         if (segments.isEmpty()) {
+            val transcribingSaved = state.transcribingSessionId != null
             EmptyStateCard(
                 icon = if (state.importing) MiuixIcons.Symbol.Import else MiuixIcons.Symbol.Mic,
-                title = if (state.importing) "正在转写导入的文件" else "还没有转写内容",
+                title = when {
+                    state.importing && transcribingSaved -> "正在转写历史录音"
+                    state.importing -> "正在转写导入的文件"
+                    meeting.isRecording && recordingOnly -> "正在仅录音"
+                    else -> "还没有转写内容"
+                },
                 message = when {
+                    state.importing && transcribingSaved -> "正在本地识别已有录音，完成后会自动更新到「历史」。"
                     state.importing -> "正在本地语音转文字，完成后会自动生成会议记录并保存到「历史」。"
+                    meeting.isRecording && recordingOnly -> "正在保存录音，未启用转写。结束并保存后可在「历史」里回放，下载语音模型后即可再转写。"
                     meeting.isRecording -> "正在聆听，开口说话后这里会实时出现转写文本。"
+                    !canTranscribe -> "未安装语音模型时可以先仅录音；录音会保存在本机，下载模型后可在「历史」里转写。"
                     else -> "开始一场会议，或导入音频/视频文件；ReMeet 会在本地把语音转成文字并翻译。"
                 },
                 secondaryText = meeting.errorMessage,
@@ -146,30 +145,42 @@ fun MeetingScreen(
 }
 
 @Composable
-private fun ModelNotReadyCard(
-    modifier: Modifier,
+private fun RecordingOnlyNotice(
     nativeAvailable: Boolean,
     onGoModels: () -> Unit,
 ) {
+    val scheme = MiuixTheme.colorScheme
     Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassSurface(shape = GlassShape(22.dp), shadow = null)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        EmptyStateCard(
-            icon = MiuixIcons.Symbol.Download,
-            title = if (nativeAvailable) "需要语音模型" else "语音引擎不可用",
-            message = if (nativeAvailable) {
-                "ReMeet 完全离线运行，首次使用需要先下载或侧载语音模型（Qwen3-ASR-1.7B GGUF，约 1.3 GB）。"
-            } else {
-                "未检测到语音推理原生库（libremeet_asr.so），请确认安装包包含 arm64-v8a 原生组件。"
-            },
-            secondaryText = if (nativeAvailable) "模型仅保存在本机，不会上传任何音频。" else null,
-            actionLabel = if (nativeAvailable) "前往模型管理" else null,
-            onAction = onGoModels,
+        Text(
+            text = if (nativeAvailable) "未安装语音模型 · 可先仅录音" else "语音引擎不可用 · 可先仅录音",
+            style = MiuixTheme.textStyles.title4,
+            color = scheme.onSurface,
         )
-        SectionCard(title = "就绪检查", subtitle = "会议启动前的基础条件") {
-            InfoRow(label = "语音原生库", value = if (nativeAvailable) "可用" else "缺失")
-            InfoRow(label = "语音模型", value = "未安装")
+        Text(
+            text = if (nativeAvailable) {
+                "现在开始会把音频保存在本机；之后在「模型」页下载或导入语音模型，就能在「历史」里对这段录音做本地转写。"
+            } else {
+                "当前缺少语音推理原生库，只能保存录音；补全原生组件并安装模型后即可在「历史」里转写。"
+            },
+            style = MiuixTheme.textStyles.body2,
+            color = scheme.onSurfaceSecondary,
+        )
+        ActionButton(
+            onClick = onGoModels,
+            modifier = Modifier.fillMaxWidth(),
+            tone = ActionButtonTone.Neutral,
+        ) {
+            Text(
+                "前往模型管理",
+                color = ActionButtonTone.Neutral.contentColor(),
+                style = MiuixTheme.textStyles.button,
+            )
         }
     }
 }
@@ -178,10 +189,15 @@ private fun ModelNotReadyCard(
 private fun StatusHeader(meeting: MeetingUiState, state: AppUiState) {
     val scheme = MiuixTheme.colorScheme
     val phase = meeting.phase
-    val pill = phasePill(phase)
-    val elapsed = meeting.segments.lastOrNull()?.endMs?.let { end ->
-        meeting.startedAtMs?.let { base -> formatDuration(end - base) }
-    } ?: "00:00"
+    val saving = state.stopping && !state.importing
+    val pill = if (saving) Pill("正在保存…", scheme.primary, true) else phasePill(phase)
+    // 录音计时按实际录音时间（编排器随采集帧更新 elapsedMs，暂停时自然冻结）；
+    // 导入转写没有实时采集，用已转写到的音频位置展示进度。
+    val elapsed = when {
+        state.importing -> formatDuration(meeting.segments.lastOrNull()?.endMs ?: 0L)
+        meeting.startedAtMs != null -> formatDuration(meeting.elapsedMs)
+        else -> "00:00"
+    }
 
     Column(
         modifier = Modifier
@@ -195,7 +211,11 @@ private fun StatusHeader(meeting: MeetingUiState, state: AppUiState) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (state.importing) {
-                StatusPill(text = "导入转写中", color = scheme.primary, dot = true)
+                StatusPill(
+                    text = if (state.transcribingSessionId != null) "转写录音中" else "导入转写中",
+                    color = scheme.primary,
+                    dot = true,
+                )
             } else {
                 StatusPill(
                     text = pill.text,
@@ -203,9 +223,13 @@ private fun StatusHeader(meeting: MeetingUiState, state: AppUiState) {
                     dot = pill.dot,
                 )
             }
-            // 编排器只有在 start() 之后才会有 engineMode；空闲时沿用就绪检查算出的部署形态，
-            // 否则重启后一直显示「检测中」。
-            val engineMode = if (meeting.engineMode == EngineMode.UNKNOWN) state.readiness.engineMode else meeting.engineMode
+            // 模型未就绪时（无论空闲还是仅录音中）统一显示「仅录音」；
+            // 其余情况沿用编排器 engineMode，空闲时回退到就绪检查算出的部署形态。
+            val engineMode = when {
+                !state.readiness.readyForMeeting && !state.importing -> EngineMode.RECORDING_ONLY
+                meeting.engineMode == EngineMode.UNKNOWN -> state.readiness.engineMode
+                else -> meeting.engineMode
+            }
             TagPill(text = engineModeDisplayName(engineMode))
             Spacer(Modifier.weight(1f))
             Text(
@@ -217,17 +241,19 @@ private fun StatusHeader(meeting: MeetingUiState, state: AppUiState) {
 
         if (state.importing) {
             Spacer(Modifier.height(8.dp))
+            val actionLabel = if (state.transcribingSessionId != null) "转写录音" else "导入"
             Text(
-                text = "导入 · ${state.importName ?: "会议录音"}",
+                text = "$actionLabel · ${state.importName ?: "会议录音"}",
                 style = MiuixTheme.textStyles.body2,
                 color = scheme.primary,
             )
         }
 
-        if (meeting.statusMessage.isNotBlank() && !state.importing) {
+        val statusText = if (saving) "正在结束并保存会议记录…" else meeting.statusMessage
+        if (statusText.isNotBlank() && !state.importing) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = meeting.statusMessage,
+                text = statusText,
                 style = MiuixTheme.textStyles.body2,
                 color = scheme.onSurfaceSecondary,
             )
@@ -302,7 +328,7 @@ private fun ImportingIndicator(state: AppUiState) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "正在导入并转写",
+                text = if (state.transcribingSessionId != null) "正在转写历史录音" else "正在导入并转写",
                 style = MiuixTheme.textStyles.title4,
                 color = scheme.onSurface,
             )
@@ -319,7 +345,11 @@ private fun ImportingIndicator(state: AppUiState) {
             height = 6.dp,
         )
         Text(
-            text = "音频仅在本机处理。转写完成后会自动生成会议记录并保存到「历史」，可在历史页回放录音。",
+            text = if (state.transcribingSessionId != null) {
+                "正在本地识别已有录音，完成后会自动更新该会议的转写内容。"
+            } else {
+                "音频仅在本机处理。转写完成后会自动生成会议记录并保存到「历史」，可在历史页回放录音。"
+            },
             style = MiuixTheme.textStyles.footnote1,
             color = scheme.onSurfaceSecondary,
         )
@@ -330,8 +360,10 @@ private fun ImportingIndicator(state: AppUiState) {
 private fun ControlBar(meeting: MeetingUiState, state: AppUiState, actions: AppActions) {
     val phase = meeting.phase
     val active = isSessionActive(phase)
-    // 手动翻译为可选步骤：只要翻译模型就绪即可触发，不要求自动翻译开关开启。
-    val manualTranslationAvailable = state.readiness.translationReady
+    val stopping = state.stopping
+    val canTranscribe = state.readiness.readyForMeeting
+    // 手动翻译为可选步骤：只要语音/翻译模型就绪即可触发，不要求自动翻译开关开启。
+    val manualTranslationAvailable = canTranscribe && state.readiness.translationReady
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -343,15 +375,25 @@ private fun ControlBar(meeting: MeetingUiState, state: AppUiState, actions: AppA
                     ActionButton(
                         onClick = { actions.resumeMeeting() },
                         modifier = Modifier.weight(1f),
+                        enabled = !stopping,
                     ) {
-                        Text("继续", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                        Text(
+                            "继续",
+                            color = ActionButtonTone.Primary.contentColor(!stopping),
+                            style = MiuixTheme.textStyles.button,
+                        )
                     }
                     ActionButton(
                         onClick = { actions.stopMeeting() },
                         modifier = Modifier.weight(1f),
+                        enabled = !stopping,
                         tone = ActionButtonTone.Neutral,
                     ) {
-                        Text("结束并保存", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                        Text(
+                            if (stopping) "正在保存…" else "结束并保存",
+                            color = ActionButtonTone.Neutral.contentColor(!stopping),
+                            style = MiuixTheme.textStyles.button,
+                        )
                     }
                 }
 
@@ -359,70 +401,97 @@ private fun ControlBar(meeting: MeetingUiState, state: AppUiState, actions: AppA
                     ActionButton(
                         onClick = { actions.pauseMeeting() },
                         modifier = Modifier.weight(1f),
+                        enabled = !stopping,
                         tone = ActionButtonTone.Neutral,
                     ) {
-                        Text("暂停", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                        Text(
+                            "暂停",
+                            color = ActionButtonTone.Neutral.contentColor(!stopping),
+                            style = MiuixTheme.textStyles.button,
+                        )
                     }
                     ActionButton(
                         onClick = { actions.stopMeeting() },
                         modifier = Modifier.weight(1f),
+                        enabled = !stopping,
                         tone = ActionButtonTone.Neutral,
                     ) {
-                        Text("结束并保存", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                        Text(
+                            if (stopping) "正在保存…" else "结束并保存",
+                            color = ActionButtonTone.Neutral.contentColor(!stopping),
+                            style = MiuixTheme.textStyles.button,
+                        )
                     }
                 }
 
                 else -> {
+                    val startEnabled = !state.initializing && !stopping
                     ActionButton(
                         onClick = { actions.startMeeting() },
                         modifier = Modifier.weight(1f),
-                        enabled = !state.initializing,
+                        enabled = startEnabled,
                     ) {
-                        Text("开始会议", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                        Text(
+                            if (canTranscribe) "开始会议" else "开始仅录音",
+                            color = ActionButtonTone.Primary.contentColor(startEnabled),
+                            style = MiuixTheme.textStyles.button,
+                        )
                     }
-                    // 「开始会议」后的第二个按钮：通过系统文档选择器导入会议录音转写。
+                    // 「开始会议」后的第二个按钮：通过系统文档选择器导入会议录音转写（需要语音模型）。
+                    val importEnabled = startEnabled && canTranscribe
                     ActionButton(
                         onClick = { actions.importMeeting() },
                         modifier = Modifier.weight(1f),
-                        enabled = !state.initializing,
+                        enabled = importEnabled,
                         tone = ActionButtonTone.Neutral,
                     ) {
                         Symbol(
                             symbol = MiuixIcons.Symbol.Import,
                             contentDescription = null,
                             weight = SymbolWeights.Medium,
-                            tint = ActionButtonTone.Neutral.contentColor(),
+                            tint = ActionButtonTone.Neutral.contentColor(importEnabled),
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("导入", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                        Text(
+                            "导入",
+                            color = ActionButtonTone.Neutral.contentColor(importEnabled),
+                            style = MiuixTheme.textStyles.button,
+                        )
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ActionButton(
-                onClick = { actions.requestTranslateNow() },
-                modifier = Modifier.weight(1f),
-                enabled = active && manualTranslationAvailable,
-                tone = ActionButtonTone.Neutral,
+        if (canTranscribe) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("翻译当前段落", color = ActionButtonTone.Neutral.contentColor(active && manualTranslationAvailable), style = MiuixTheme.textStyles.button)
-            }
-            ActionButton(
-                onClick = { actions.toggleTranslation(!meeting.translationEnabled) },
-                modifier = Modifier.weight(1f),
-                tone = ActionButtonTone.Neutral,
-            ) {
-                Text(
-                    text = if (meeting.translationEnabled) "自动翻译：开" else "自动翻译：关",
-                    color = ActionButtonTone.Neutral.contentColor(),
-                    style = MiuixTheme.textStyles.button,
-                )
+                ActionButton(
+                    onClick = { actions.requestTranslateNow() },
+                    modifier = Modifier.weight(1f),
+                    enabled = active && manualTranslationAvailable && !stopping,
+                    tone = ActionButtonTone.Neutral,
+                ) {
+                    Text(
+                        "翻译当前段落",
+                        color = ActionButtonTone.Neutral.contentColor(active && manualTranslationAvailable && !stopping),
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
+                ActionButton(
+                    onClick = { actions.toggleTranslation(!meeting.translationEnabled) },
+                    modifier = Modifier.weight(1f),
+                    enabled = !stopping,
+                    tone = ActionButtonTone.Neutral,
+                ) {
+                    Text(
+                        text = if (meeting.translationEnabled) "自动翻译：开" else "自动翻译：关",
+                        color = ActionButtonTone.Neutral.contentColor(!stopping),
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
             }
         }
     }
@@ -478,9 +547,28 @@ private fun MemoryWarning(state: AppUiState) {
     }
 }
 
+/**
+ * 自动跟随最新识别内容的列表状态：新片段到达时，若列表原本位于底部附近则滚动到最后一条；
+ * 用户上滑查看历史时不会被强制拉回。
+ */
+@Composable
+private fun rememberFollowLatestListState(segments: List<TranscriptSegment>): LazyListState {
+    val listState = rememberLazyListState()
+    LaunchedEffect(segments.size) {
+        if (segments.isEmpty()) return@LaunchedEffect
+        val layout = listState.layoutInfo
+        val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val followLatest = layout.totalItemsCount == 0 || lastVisible >= segments.size - 2
+        if (followLatest) {
+            listState.animateScrollToItem(segments.lastIndex)
+        }
+    }
+    return listState
+}
+
 @Composable
 private fun SingleTranscript(segments: List<TranscriptSegment>, baseMs: Long?) {
-    val listState = rememberLazyListState()
+    val listState = rememberFollowLatestListState(segments)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(title = "实时转写", subtitle = "原文与译文按句段对齐")
         LazyColumn(
@@ -497,8 +585,8 @@ private fun SingleTranscript(segments: List<TranscriptSegment>, baseMs: Long?) {
 
 @Composable
 private fun SplitTranscript(segments: List<TranscriptSegment>, baseMs: Long?) {
-    val leftState = rememberLazyListState()
-    val rightState = rememberLazyListState()
+    val leftState = rememberFollowLatestListState(segments)
+    val rightState = rememberFollowLatestListState(segments)
     val window = LocalReMeetWindowSize.current
     Row(
         modifier = Modifier.fillMaxSize(),

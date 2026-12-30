@@ -24,6 +24,7 @@ import cn.helilab.remeet.shared.platform.DocumentExportService
 import cn.helilab.remeet.shared.platform.FileExportService
 import cn.helilab.remeet.shared.platform.NativeLibraryInfo
 import cn.helilab.remeet.shared.platform.PlatformServices
+import cn.helilab.remeet.shared.platform.SessionKeepAlive
 import cn.helilab.remeet.shared.platform.SessionStore
 import cn.helilab.remeet.shared.platform.SettingsStore
 import cn.helilab.remeet.shared.storage.AndroidDocumentExportService
@@ -98,6 +99,7 @@ object AppGraph {
         val documentExportLocal = AndroidDocumentExportService(appContext, scope)
         val audioImportLocal = AndroidAudioImportService(appContext, scope)
         val audioPlaybackLocal = AndroidAudioPlaybackService(appContext, scope)
+        val sessionKeepAliveLocal = AndroidSessionKeepAlive(appContext)
 
         val servicesLocal = object : PlatformServices {
             override val modelStore: ModelStore = modelStoreLocal
@@ -110,6 +112,7 @@ object AppGraph {
             override val documentExportService: DocumentExportService = documentExportLocal
             override val audioImportService: AudioImportService = audioImportLocal
             override val audioPlaybackService: AudioPlaybackService = audioPlaybackLocal
+            override val sessionKeepAlive: SessionKeepAlive = sessionKeepAliveLocal
             override val clock: () -> Long = { System.currentTimeMillis() }
 
             override fun utcOffsetMinutes(epochMillis: Long): Int =

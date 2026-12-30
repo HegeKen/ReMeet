@@ -3,7 +3,7 @@ package cn.helilab.remeet.shared.ui.adaptive
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
@@ -60,7 +60,7 @@ val LocalReMeetWindowSize = staticCompositionLocalOf {
  */
 @Composable
 fun rememberReMeetWindowSize(): ReMeetWindowSize {
-    val sizeClass = currentWindowAdaptiveInfo().windowSizeClass
+    val sizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
     val width = sizeClass.minWidthDp
     val height = sizeClass.minHeightDp
     return remember(width, height) {

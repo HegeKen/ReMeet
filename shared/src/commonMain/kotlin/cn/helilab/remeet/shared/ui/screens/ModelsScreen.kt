@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -87,7 +89,7 @@ fun ModelsScreen(
     val window = LocalReMeetWindowSize.current
     val confirmDelete = remember { mutableStateOf<ModelDescriptor?>(null) }
     val sideloadTarget = remember { mutableStateOf<ModelDescriptor?>(null) }
-    val sideloadPath = remember { mutableStateOf("") }
+    val sideloadPath = rememberTextFieldState("")
 
     val showSidebar = window.layoutMode == LayoutMode.EXPANDED
     val columns = if (window.layoutMode == LayoutMode.COMPACT) 1 else 2
@@ -154,19 +156,18 @@ fun ModelsScreen(
             show = true,
             title = "侧载模型",
             label = "GGUF 文件绝对路径",
-            value = sideloadPath.value,
-            onValueChange = { sideloadPath.value = it },
+            state = sideloadPath,
             summary = "把 ${model.fileName} 复制到应用可读取的位置后填写完整路径。将校验 SHA-256，不一致会拒绝导入。",
             confirmLabel = "导入并校验",
             onConfirm = {
-                val path = sideloadPath.value
+                val path = sideloadPath.text.toString()
                 sideloadTarget.value = null
-                sideloadPath.value = ""
+                sideloadPath.clearText()
                 actions.importModel(model.id, path)
             },
             onDismiss = {
                 sideloadTarget.value = null
-                sideloadPath.value = ""
+                sideloadPath.clearText()
             },
         )
     }

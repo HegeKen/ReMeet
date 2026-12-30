@@ -891,7 +891,7 @@ stateDiagram-v2
 | 模块 | 插件 / 形态 | 依赖要点 |
 |---|---|---|
 | `:shared` | `com.android.kotlin.multiplatform.library`（KMP：`commonMain` / `androidMain` / `commonTest`） | Compose Runtime / Foundation / UI、MIUIX（ui/pkg）、coroutines、serialization、lifecycle、`compose-adaptive`（仅窗口尺寸） |
-| `:androidApp` | `com.android.application`（AGP 9 内置 Kotlin，无 `kotlin-android` 插件） | `project(":shared")`、`activity-compose`、`core-ktx`、coroutines-android；`applicationId = "cn.helilab.remeet"`，`versionName "1.0.0"` |
+| `:androidApp` | `com.android.application`（AGP 9 内置 Kotlin，无 `kotlin-android` 插件） | `project(":shared")`、`activity-compose`、`core-ktx`、coroutines-android；`applicationId = "cn.helilab.remeet"`，`versionName "1.1.0"` |
 
 工具链：JDK 21 / Kotlin 2.4.20 / AGP 9.2.1 / Compose Multiplatform 1.13.0 / compileSdk 37.2 / targetSdk 36 / minSdk 28；`ndk.abiFilters = ["arm64-v8a"]`。
 

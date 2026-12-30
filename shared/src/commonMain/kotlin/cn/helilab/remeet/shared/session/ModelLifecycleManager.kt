@@ -55,12 +55,13 @@ class ModelLifecycleManager(
     suspend fun <T> withTranslationWindow(
         mtSpec: ModelSpec,
         asrSpec: ModelSpec,
+        restoreAsr: Boolean = true,
         block: suspend () -> T,
     ): T = mutex.withLock {
         if (canCoReside()) {
             runCoResident(mtSpec, asrSpec, block)
         } else {
-            runSwitchingWindow(mtSpec, asrSpec, block)
+            runSwitchingWindow(mtSpec, asrSpec, restoreAsr, block)
         }
     }
 
@@ -105,6 +106,7 @@ class ModelLifecycleManager(
     private suspend fun <T> runSwitchingWindow(
         mtSpec: ModelSpec,
         asrSpec: ModelSpec,
+        restoreAsr: Boolean,
         block: suspend () -> T,
     ): T {
         // ① 先释放 ASR（手机端不可同时驻留两个模型）
@@ -127,20 +129,22 @@ class ModelLifecycleManager(
                 } catch (t: Throwable) {
                     if (failure == null) failure = t
                 }
-                try {
-                    if (!asrEngine.isLoaded) asrEngine.load(asrSpec)
-                } catch (t: Throwable) {
-                    val prior = failure
-                    failure = if (prior == null) {
-                        IllegalStateException(
-                            "恢复 ASR 模型失败：${t.message ?: "未知错误"}",
-                            t,
-                        )
-                    } else {
-                        IllegalStateException(
-                            "翻译窗口异常（${prior.message ?: "未知错误"}），且恢复 ASR 模型失败：${t.message ?: "未知错误"}",
-                            prior,
-                        )
+                if (restoreAsr) {
+                    try {
+                        if (!asrEngine.isLoaded) asrEngine.load(asrSpec)
+                    } catch (t: Throwable) {
+                        val prior = failure
+                        failure = if (prior == null) {
+                            IllegalStateException(
+                                "恢复 ASR 模型失败：${t.message ?: "未知错误"}",
+                                t,
+                            )
+                        } else {
+                            IllegalStateException(
+                                "翻译窗口异常（${prior.message ?: "未知错误"}），且恢复 ASR 模型失败：${t.message ?: "未知错误"}",
+                                prior,
+                            )
+                        }
                     }
                 }
             }

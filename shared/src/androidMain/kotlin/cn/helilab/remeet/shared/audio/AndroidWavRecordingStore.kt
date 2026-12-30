@@ -3,12 +3,16 @@ package cn.helilab.remeet.shared.audio
 import android.content.Context
 import android.util.Log
 import cn.helilab.remeet.shared.platform.AudioRecordingStore
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Android 会议录音落盘：把采集线程送来的 PCM16 帧写成标准 16 kHz / mono / PCM16 WAV。
@@ -187,6 +191,56 @@ class AndroidWavRecordingStore(context: Context) : AudioRecordingStore {
         }
         val file = File(dir, "$sessionId$WAV_SUFFIX")
         return if (file.isFile) file.absolutePath else null
+    }
+
+    override suspend fun forEachPcmChunk(
+        sessionId: String,
+        chunkSamples: Int,
+        onChunk: suspend (ShortArray) -> Unit,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val path = path(sessionId) ?: return@withContext false
+        val file = File(path)
+        if (!file.isFile || chunkSamples <= 0) return@withContext false
+        try {
+            BufferedInputStream(FileInputStream(file)).use { input ->
+                // 跳过 44 字节标准 WAV 头（与 buildWavHeader 对应）
+                var toSkip = 44L
+                while (toSkip > 0L) {
+                    val skipped = input.skip(toSkip)
+                    if (skipped <= 0L) return@withContext false
+                    toSkip -= skipped
+                }
+                val bytes = ByteArray(chunkSamples * 2)
+                var seenAny = false
+                while (true) {
+                    var total = 0
+                    while (total < bytes.size) {
+                        val read = input.read(bytes, total, bytes.size - total)
+                        if (read < 0) break
+                        total += read
+                    }
+                    if (total < 2) break
+                    seenAny = true
+                    val samples = total / 2
+                    val pcm = ShortArray(samples)
+                    var offset = 0
+                    for (i in 0 until samples) {
+                        val lo = bytes[offset].toInt() and 0xFF
+                        val hi = bytes[offset + 1].toInt()
+                        pcm[i] = ((hi shl 8) or lo).toShort()
+                        offset += 2
+                    }
+                    onChunk(pcm)
+                    if (total < bytes.size) break
+                }
+                seenAny
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.e(TAG, "读取录音 PCM 失败：$sessionId", t)
+            false
+        }
     }
 
     /** 调用方必须持有 [lock]。 */

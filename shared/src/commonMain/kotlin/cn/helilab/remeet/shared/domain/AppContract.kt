@@ -12,6 +12,8 @@ data class MeetingUiState(
     val sessionId: String? = null,
     val sessionTitle: String = "",
     val startedAtMs: Long? = null,
+    /** 本次会话已录制时长（ms）；暂停/结束后冻结或归零，由编排器按实际录音时间更新。 */
+    val elapsedMs: Long = 0L,
     val segments: List<TranscriptSegment> = emptyList(),
     val translationTarget: String = "en",
     val translationEnabled: Boolean = false,
@@ -63,8 +65,12 @@ data class AppUiState(
     val correctionStatus: String? = null,
     val toast: String? = null,
     val initializing: Boolean = true,
-    /** 正在从导入的录音做语音转文字（生成会议记录）。 */
+    /** 正在结束会议 / 导入并落盘保存（停止采集、收尾转写与 WAV、写入历史）。 */
+    val stopping: Boolean = false,
+    /** 正在从录音做语音转文字（导入音频生成新记录，或为历史录音补做转写）。 */
     val importing: Boolean = false,
+    /** 非空表示正在为这场已有历史会议补做转写（而不是导入新文件）。 */
+    val transcribingSessionId: String? = null,
     val importName: String? = null,
     val importDurationMs: Long = 0L,
     /** 历史页的应用内录音回放状态。 */
@@ -85,6 +91,8 @@ interface AppActions {
     fun startMeeting(title: String? = null)
     /** 通过系统文档选择器导入一段会议录音，解码并本地转写生成一条会议记录。 */
     fun importMeeting()
+    /** 对一场仅保存了录音的历史会议补做本地转写（模型就绪后可用）。 */
+    fun transcribeSession(sessionId: String)
     fun pauseMeeting()
     fun resumeMeeting()
     fun stopMeeting()

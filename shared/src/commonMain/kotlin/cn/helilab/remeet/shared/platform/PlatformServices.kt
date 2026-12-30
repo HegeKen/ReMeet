@@ -54,6 +54,17 @@ interface AudioRecordingStore {
 
     /** 删除某场会议的录音文件（删除会议记录时一并清理）。 */
     fun delete(sessionId: String)
+
+    /**
+     * 分块读取已保存会议录音的 16 kHz / 单声道 / PCM16 采样，供「仅录音后补转写」使用。
+     * 每次回调一块 PCM（最多 [chunkSamples] 个采样），避免整段录音常驻内存。
+     * 文件不存在、为空或读取失败返回 false。
+     */
+    suspend fun forEachPcmChunk(
+        sessionId: String,
+        chunkSamples: Int,
+        onChunk: suspend (ShortArray) -> Unit,
+    ): Boolean
 }
 
 /** 导出文件到应用外部私有目录，并可发起系统分享。 */
@@ -149,6 +160,18 @@ interface AudioPlaybackService {
     fun release()
 }
 
+/**
+ * 会议进行中的后台保活：Android 实现为麦克风类型前台服务 + 部分唤醒锁，
+ * 保证熄屏后音频采集与转写仍能继续、进程不被系统回收。
+ */
+interface SessionKeepAlive {
+    /** 开始保活；[title] 用于前台服务通知文案。 */
+    fun start(title: String)
+
+    /** 停止保活（会议结束 / 启动失败回滚）。 */
+    fun stop()
+}
+
 /** 原生推理库可用性信息（供 UI 与自检展示）。 */
 data class NativeLibraryInfo(
     val asrAvailable: Boolean,
@@ -172,6 +195,8 @@ interface PlatformServices {
     val audioImportService: AudioImportService
     /** 历史会议录音的应用内回放。 */
     val audioPlaybackService: AudioPlaybackService
+    /** 会议录音期间的后台保活（熄屏继续录音）。 */
+    val sessionKeepAlive: SessionKeepAlive
     val clock: () -> Long
 
     /** 设备本地时区在 [epochMillis] 时刻相对 UTC 的偏移（分钟；东八区为 +480）。 */

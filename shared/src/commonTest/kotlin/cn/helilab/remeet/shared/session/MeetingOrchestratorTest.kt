@@ -1,6 +1,7 @@
 package cn.helilab.remeet.shared.session
 
 import cn.helilab.remeet.shared.domain.AppSettings
+import cn.helilab.remeet.shared.domain.EngineMode
 import cn.helilab.remeet.shared.domain.MeetingSession
 import cn.helilab.remeet.shared.domain.MemoryPressureLevel
 import cn.helilab.remeet.shared.domain.SessionPhase
@@ -35,10 +36,17 @@ class MeetingOrchestratorTest {
 
     private class FakeAsr(var text: String = "你好，这是测试语音") : AsrEngine {
         private var loaded = false
+        /** 接下来连续失败的转写次数（用于验证错误提示在下次成功时清除）。 */
+        var failNext: Int = 0
         override val isLoaded: Boolean get() = loaded
         override suspend fun load(model: ModelSpec) { loaded = true }
-        override suspend fun transcribeChunk(pcm: ShortArray, sampleRate: Int): AsrResult =
-            AsrResult(text, "zh", true)
+        override suspend fun transcribeChunk(pcm: ShortArray, sampleRate: Int): AsrResult {
+            if (failNext > 0) {
+                failNext -= 1
+                throw IllegalStateException("模拟转写失败")
+            }
+            return AsrResult(text, "zh", true)
+        }
         override suspend fun release() { loaded = false }
     }
 
@@ -206,6 +214,87 @@ class MeetingOrchestratorTest {
 
         orchestrator.releaseAll()
         advanceUntilIdle()
+    }
+
+    @Test
+    fun audioLevelAndElapsedUpdateFromAudioFrames() = runTest {
+        val orchestrator = fixture(this)
+        orchestrator.start(session(), asrSpec, null, AppSettings(translationEnabled = false))
+        advanceUntilIdle()
+        assertEquals(0L, orchestrator.state.value.elapsedMs)
+
+        orchestrator.onAudioFrame(speechFrames(count = 1).first())
+        assertEquals(4_000L, orchestrator.state.value.elapsedMs)
+        assertTrue(orchestrator.state.value.audioLevel > 0f)
+
+        orchestrator.releaseAll()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun transcriptionErrorClearsOnNextSuccessfulChunk() = runTest {
+        val asr = FakeAsr("第一段")
+        asr.failNext = 1
+        val orchestrator = fixture(this, asr = asr)
+        orchestrator.start(session(), asrSpec, null, AppSettings(translationEnabled = false))
+        advanceUntilIdle()
+
+        (speechFrames() + silenceFrames()).forEach { orchestrator.onAudioFrame(it) }
+        advanceUntilIdle()
+        val error = orchestrator.state.value.errorMessage
+        assertNotNull(error)
+        assertTrue(error.startsWith("本段转写失败"))
+
+        asr.text = "第二段"
+        (speechFrames() + silenceFrames()).forEach { orchestrator.onAudioFrame(it) }
+        advanceUntilIdle()
+        assertEquals(null, orchestrator.state.value.errorMessage)
+        assertTrue(orchestrator.state.value.segments.isNotEmpty())
+
+        orchestrator.releaseAll()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun recordingOnlyStartSkipsModelsAndSavesEmptyTranscript() = runTest {
+        val asr = FakeAsr()
+        val mt = FakeMt()
+        val orchestrator = fixture(this, asr = asr, mt = mt)
+        orchestrator.start(session(), null, mtSpec, AppSettings(translationEnabled = true))
+        advanceUntilIdle()
+
+        // 仅录音模式：不加载 ASR / MT，也不启用翻译。
+        assertEquals(false, asr.isLoaded)
+        assertEquals(false, mt.isLoaded)
+        assertEquals(EngineMode.RECORDING_ONLY, orchestrator.state.value.engineMode)
+        assertEquals(SessionPhase.LISTENING, orchestrator.state.value.phase)
+        assertEquals(false, orchestrator.state.value.translationEnabled)
+        assertTrue(orchestrator.state.value.isRecording)
+        assertTrue(orchestrator.state.value.statusMessage.contains("仅录音"))
+
+        orchestrator.onAudioFrame(speechFrames(count = 1).first())
+        advanceUntilIdle()
+        assertEquals(4_000L, orchestrator.state.value.elapsedMs)
+        assertTrue(orchestrator.state.value.audioLevel > 0f)
+        assertTrue(orchestrator.state.value.segments.isEmpty())
+
+        orchestrator.pause()
+        advanceUntilIdle()
+        assertEquals(SessionPhase.PAUSED, orchestrator.state.value.phase)
+        assertTrue(!orchestrator.state.value.isRecording)
+        orchestrator.resume()
+        advanceUntilIdle()
+        assertEquals(SessionPhase.LISTENING, orchestrator.state.value.phase)
+        assertTrue(orchestrator.state.value.isRecording)
+
+        val finished = orchestrator.stop()
+        advanceUntilIdle()
+        assertNotNull(finished)
+        assertEquals(SessionStatus.COMPLETED, finished.status)
+        assertTrue(finished.segments.isEmpty())
+        assertEquals(EngineMode.UNKNOWN, orchestrator.state.value.engineMode)
+        assertEquals(SessionPhase.IDLE, orchestrator.state.value.phase)
+        assertEquals(false, asr.isLoaded)
     }
 
     @Test

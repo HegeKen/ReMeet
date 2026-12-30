@@ -119,5 +119,6 @@ fun engineModeDisplayName(mode: EngineMode): String = when (mode) {
     EngineMode.CO_RESIDENT -> "双模型常驻"
     EngineMode.SWITCHING -> "切换模式"
     EngineMode.ASR_ONLY -> "仅转写"
+    EngineMode.RECORDING_ONLY -> "仅录音"
     EngineMode.UNKNOWN -> "检测中"
 }

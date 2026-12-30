@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -73,8 +75,7 @@ fun InputDialog(
     show: Boolean,
     title: String,
     label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
+    state: TextFieldState,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     summary: String? = null,
@@ -90,10 +91,9 @@ fun InputDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassTextField(
-                value = value,
-                onValueChange = onValueChange,
+                state = state,
                 label = label,
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 useLabelAsPlaceholder = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -110,7 +110,7 @@ fun InputDialog(
                 GlassDialogButton(
                     onClick = onConfirm,
                     modifier = Modifier.weight(1f),
-                    enabled = confirmEnabled && value.isNotBlank(),
+                    enabled = confirmEnabled && state.text.isNotBlank(),
                     role = GlassDialogButtonRole.Primary,
                 ) {
                     Text(confirmLabel, style = MiuixTheme.textStyles.button)

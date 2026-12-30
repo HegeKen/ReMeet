@@ -79,8 +79,8 @@ enum class SessionPhase {
     ERROR,
 }
 
-/** 引擎部署形态：手机端切换协议 or 平板端双模型常驻。 */
-enum class EngineMode { UNKNOWN, CO_RESIDENT, SWITCHING, ASR_ONLY }
+/** 引擎部署形态：手机端切换协议 or 平板端双模型常驻；RECORDING_ONLY 表示未安装语音模型时的仅录音模式。 */
+enum class EngineMode { UNKNOWN, CO_RESIDENT, SWITCHING, ASR_ONLY, RECORDING_ONLY }
 
 /** 线程档位（文档 §4.2）：生成线程数。 */
 @Serializable
