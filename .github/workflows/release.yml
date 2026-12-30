@@ -62,11 +62,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            androidApp/build/outputs/apk/release/androidApp-release.apk \
-            androidApp-release.apk.sha256 \
-            --title "ReMeet $GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # 重跑工作流时复用已有 Release，覆盖上传最新构建产物
+            gh release upload "$GITHUB_REF_NAME" \
+              androidApp/build/outputs/apk/release/androidApp-release.apk \
+              androidApp-release.apk.sha256 \
+              --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              androidApp/build/outputs/apk/release/androidApp-release.apk \
+              androidApp-release.apk.sha256 \
+              --title "ReMeet $GITHUB_REF_NAME" \
+              --generate-notes
+          fi
 
       - name: Upload R8 mapping
         uses: actions/upload-artifact@v7
@@ -74,3 +82,4 @@ jobs:
           name: mapping-${{ github.ref_name }}
           path: androidApp/build/outputs/mapping/release/mapping.txt
           retention-days: 90
+          overwrite: true
