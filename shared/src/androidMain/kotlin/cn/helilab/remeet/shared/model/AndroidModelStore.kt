@@ -1,6 +1,8 @@
 package cn.helilab.remeet.shared.model
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -17,6 +19,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
@@ -89,9 +92,14 @@ class AndroidModelStore(
         return list
     }
 
-    /** 存在且大小与目录元数据完全一致（不再全量哈希，避免每次启动数 GB 的 IO）。 */
+    /**
+     * 存在且大小与目录元数据完全一致（不再全量哈希，避免每次启动数 GB 的 IO）。
+     * 自定义模型导入时大小未知（sizeBytes == 0），只要文件存在即视为已安装。
+     */
     private fun findInstalledFile(model: ModelDescriptor): File? =
-        candidateFiles(model).firstOrNull { it.isFile && it.length() == model.sizeBytes }
+        candidateFiles(model).firstOrNull { file ->
+            file.isFile && (model.sizeBytes <= 0L || file.length() == model.sizeBytes)
+        }
 
     private fun ensureInternalDir(): File? {
         if (internalModelsDir.isDirectory) return internalModelsDir
@@ -103,12 +111,15 @@ class AndroidModelStore(
         return findInstalledFile(model)?.absolutePath
     }
 
+    override fun installedSize(model: ModelDescriptor): Long? =
+        findInstalledFile(model)?.takeIf { it.isFile }?.length()
+
     override fun installedDescriptors(): List<ModelDescriptor> =
         ModelCatalog.all.filter { installedPath(it) != null }
 
-    override suspend fun refresh() {
+    override suspend fun refresh(models: List<ModelDescriptor>) {
         withContext(ioDispatcher) {
-            for (model in ModelCatalog.all) {
+            for (model in models) {
                 val mutex = lockFor(model.id)
                 if (!mutex.tryLock()) continue // 正在下载/处理中：由其所有者维护状态
                 try {
@@ -222,16 +233,19 @@ class AndroidModelStore(
                 }
             }
 
-            // 2) 校验阶段：流式 SHA-256，每 5% 更新一次进度
+            // 2) 校验阶段：流式 SHA-256，每 5% 更新一次进度；自定义模型未填哈希时跳过
             checkActive(job)
-            stateFlow.value = ModelInstallState.Verifying(0f)
-            val actual = sha256File(part, model.sizeBytes, job) { p ->
-                stateFlow.value = ModelInstallState.Verifying(p)
-            }
-            if (!actual.equals(model.sha256.trim(), ignoreCase = true)) {
-                runCatching { part.delete() }
-                stateFlow.value = ModelInstallState.Failed("SHA-256 校验失败，请重新下载")
-                return Result.failure(IOException("SHA-256 校验失败，请重新下载"))
+            val expectedSha = model.sha256.trim()
+            if (expectedSha.isNotEmpty()) {
+                stateFlow.value = ModelInstallState.Verifying(0f)
+                val actual = sha256File(part, model.sizeBytes, job) { p ->
+                    stateFlow.value = ModelInstallState.Verifying(p)
+                }
+                if (!actual.equals(expectedSha, ignoreCase = true)) {
+                    runCatching { part.delete() }
+                    stateFlow.value = ModelInstallState.Failed("SHA-256 校验失败，请重新下载")
+                    return Result.failure(IOException("SHA-256 校验失败，请重新下载"))
+                }
             }
 
             // 3) 校验通过后才暴露正式文件：优先原子 rename
@@ -244,7 +258,7 @@ class AndroidModelStore(
                     runCatching { part.delete() }
                 }
             }
-            if (!target.isFile || target.length() != model.sizeBytes) {
+            if (!target.isFile || (model.sizeBytes > 0L && target.length() != model.sizeBytes)) {
                 stateFlow.value = ModelInstallState.Failed("下载失败：模型文件写入不完整")
                 return Result.failure(IOException("模型文件写入不完整"))
             }
@@ -293,6 +307,8 @@ class AndroidModelStore(
                 if (!append) start = 0L
             } else if (code == HTTP_RANGE_NOT_SATISFIABLE) {
                 if (total > 0L && start >= total) return
+                // 未知总大小时（自定义 URL 模型）Range 超出即视为已下载完整
+                if (total <= 0L && start > 0L) return
                 runCatching { part.delete() }
                 throw IOException("续传位置无效（HTTP 416），已重置进度")
             } else if (code in 200..299) {
@@ -442,11 +458,17 @@ class AndroidModelStore(
                 }
                 return@withContext false
             }
+            val expectedSha = model.sha256.trim()
+            if (expectedSha.isEmpty()) {
+                // 自定义 URL 模型未提供哈希：仅确认文件存在即可用
+                stateFlow.value = ModelInstallState.Installed
+                return@withContext true
+            }
             stateFlow.value = ModelInstallState.Verifying(0f)
             val actual = sha256File(file, model.sizeBytes, job) { p ->
                 stateFlow.value = ModelInstallState.Verifying(p)
             }
-            if (actual.equals(model.sha256.trim(), ignoreCase = true)) {
+            if (actual.equals(expectedSha, ignoreCase = true)) {
                 stateFlow.value = ModelInstallState.Installed
                 true
             } else {
@@ -487,29 +509,44 @@ class AndroidModelStore(
                 if (path.isEmpty()) {
                     return@withContext failImport(stateFlow, "未提供文件路径")
                 }
-                val src = File(path)
-                if (!src.isFile || !src.canRead()) {
+                // 支持两类输入：文件绝对路径（侧载）与系统文件选择器返回的 content:// URI。
+                val isContentUri = path.startsWith("content://", ignoreCase = true)
+                val src: File? = if (isContentUri) null else File(path)
+                var contentSize = 0L
+                if (isContentUri) {
+                    contentSize = queryContentSize(appContext, Uri.parse(path))
+                } else if (src == null || !src.isFile || !src.canRead()) {
                     return@withContext failImport(stateFlow, "源文件不存在或不可读")
                 }
-                if (model.sizeBytes > 0L && src.length() != model.sizeBytes) {
+                val srcSize = src?.length() ?: contentSize
+                if (model.sizeBytes > 0L && srcSize > 0L && srcSize != model.sizeBytes) {
                     return@withContext failImport(
                         stateFlow,
                         "文件大小不符（需要 ${formatSize(model.sizeBytes)}，" +
-                            "实际 ${formatSize(src.length())}）",
+                            "实际 ${formatSize(srcSize)}）",
                     )
                 }
 
                 // 源文件已经在模型目录（internal / external）中：原地校验，不再复制
-                val srcCanonical = canonicalPath(src)
-                val existing = candidateFiles(model).firstOrNull {
-                    it.isFile && canonicalPath(it) == srcCanonical
+                val existing = if (src != null) {
+                    val srcCanonical = canonicalPath(src)
+                    candidateFiles(model).firstOrNull {
+                        it.isFile && canonicalPath(it) == srcCanonical
+                    }
+                } else {
+                    null
                 }
+                val expectedSha = model.sha256.trim()
                 if (existing != null) {
+                    if (expectedSha.isEmpty()) {
+                        stateFlow.value = ModelInstallState.Installed
+                        return@withContext Result.success(Unit)
+                    }
                     stateFlow.value = ModelInstallState.Verifying(0f)
                     val actual = sha256File(existing, model.sizeBytes, job) { p ->
                         stateFlow.value = ModelInstallState.Verifying(p)
                     }
-                    if (actual.equals(model.sha256.trim(), ignoreCase = true)) {
+                    if (actual.equals(expectedSha, ignoreCase = true)) {
                         stateFlow.value = ModelInstallState.Installed
                         return@withContext Result.success(Unit)
                     }
@@ -526,12 +563,12 @@ class AndroidModelStore(
                 if (tmp.exists()) tmp.delete()
 
                 // 用导入前的可用空间粗检（避免复制到一半磁盘满）
-                val total = if (model.sizeBytes > 0L) model.sizeBytes else src.length()
+                val total = if (model.sizeBytes > 0L) model.sizeBytes else srcSize
                 val progressTotal = total.coerceAtLeast(1L)
                 var copied = 0L
                 var lastCopyReport = 0L
                 stateFlow.value = ModelInstallState.Verifying(0f)
-                FileInputStream(src).use { input ->
+                openSourceStream(path, src).use { input ->
                     FileOutputStream(tmp, false).use { output ->
                         val buffer = ByteArray(COPY_BUFFER_BYTES)
                         while (true) {
@@ -558,12 +595,22 @@ class AndroidModelStore(
                 if (model.sizeBytes > 0L && copied != model.sizeBytes) {
                     throw IOException("复制后的文件大小不符（$copied / ${model.sizeBytes}）")
                 }
+                if (model.sizeBytes <= 0L && contentSize > 0L && copied != contentSize) {
+                    throw IOException("复制后的文件大小不符（$copied / $contentSize）")
+                }
+                if (copied <= 0L) {
+                    throw IOException("所选文件为空")
+                }
 
                 checkActive(job)
-                val actual = sha256File(tmp, model.sizeBytes, job) { p ->
-                    stateFlow.value = ModelInstallState.Verifying(0.5f + p * 0.5f)
+                val actual = if (expectedSha.isEmpty()) {
+                    "" // 未提供哈希：跳过校验，直接进入落盘
+                } else {
+                    sha256File(tmp, model.sizeBytes, job) { p ->
+                        stateFlow.value = ModelInstallState.Verifying(0.5f + p * 0.5f)
+                    }
                 }
-                if (!actual.equals(model.sha256.trim(), ignoreCase = true)) {
+                if (expectedSha.isNotEmpty() && !actual.equals(expectedSha, ignoreCase = true)) {
                     runCatching { tmp.delete() }
                     tmpFile = null
                     stateFlow.value =
@@ -682,6 +729,31 @@ class AndroidModelStore(
 
     private fun canonicalPath(file: File): String =
         runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+
+    /** 打开导入源：本地路径用 FileInputStream，content:// URI 用 ContentResolver 流。 */
+    private fun openSourceStream(path: String, src: File?): InputStream {
+        if (src != null) return FileInputStream(src)
+        return appContext.contentResolver.openInputStream(Uri.parse(path))
+            ?: throw IOException("无法读取所选文件")
+    }
+
+    /** 查询 content:// URI 的文件大小（未知返回 0）。 */
+    private fun queryContentSize(context: Context, uri: Uri): Long = runCatching {
+        var size = 0L
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index >= 0 && !cursor.isNull(index)) size = cursor.getLong(index)
+            }
+        }
+        size
+    }.getOrDefault(0L)
 
     /** 不带前缀的失败原因（供 Result 异常 message 使用，调用方会补“下载失败：”前缀）。 */
     private fun plainReason(t: Throwable): String = when (t) {

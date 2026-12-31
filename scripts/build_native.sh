@@ -4,7 +4,7 @@
 # Builds two self-contained JNI shared libraries into
 #   androidApp/src/main/jniLibs/arm64-v8a/
 #     libremeet_mt.so   - llama.cpp (translation / Hy-MT3 GGUF)   [A]
-#     libremeet_asr.so  - transcribe.cpp (Qwen3-ASR GGUF)         [B]
+#     libremeet_asr.so  - transcribe.cpp (Qwen3-ASR) + wav2vec2.cpp (MMS/Wav2Vec2) [B]
 #
 # Usage:
 #   scripts/build_native.sh          # build both
@@ -164,7 +164,10 @@ build_asr() {
     echo "== [asr] linking libremeet_asr.so"
     "$CXX" "${COMMON_FLAGS[@]}" \
         -I"$ASR_SRC/include" \
+        -I"$ASR_SRC/ggml/include" \
+        -I"$ROOT/native/asr/wav2vec2" \
         "$ROOT/native/asr/transcribe_jni.cpp" \
+        "$ROOT/native/asr/wav2vec2/wav2vec2.cpp" \
         -o "$OUT_DIR/libremeet_asr.so" \
         -Wl,--start-group "${asr_libs[@]}" -Wl,--end-group \
         "${COMMON_LIBS[@]}" \

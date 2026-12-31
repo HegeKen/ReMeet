@@ -511,7 +511,7 @@ class MeetingOrchestrator(
                     statusMessage = "语音模型加载失败",
                     isRecording = false,
                     audioLevel = 0f,
-                    errorMessage = "语音模型加载失败：${e.message ?: "未知错误"}",
+                    errorMessage = asrLoadErrorMessage(e),
                 )
             }
         }
@@ -590,7 +590,7 @@ class MeetingOrchestrator(
                                     phase = SessionPhase.ERROR,
                                     statusMessage = "语音模型加载失败",
                                     isRecording = false,
-                                    errorMessage = "语音模型加载失败：${e.message ?: "未知错误"}",
+                                    errorMessage = asrLoadErrorMessage(e),
                                 )
                             }
                         }
@@ -913,6 +913,16 @@ class MeetingOrchestrator(
             )
         }
         return finished
+    }
+
+    /** 引擎层已给出明确中文原因时直接使用，避免「语音模型加载失败：语音模型加载失败…」重复前缀。 */
+    private fun asrLoadErrorMessage(e: Throwable): String {
+        val detail = e.message?.trim().orEmpty()
+        return when {
+            detail.isEmpty() -> "语音模型加载失败：未知错误"
+            detail.startsWith("语音模型加载失败") -> detail
+            else -> "语音模型加载失败：$detail"
+        }
     }
 
     private companion object {

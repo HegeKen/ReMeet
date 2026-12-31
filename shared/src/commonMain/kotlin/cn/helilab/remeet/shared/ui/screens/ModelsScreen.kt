@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -46,17 +47,23 @@ import cn.helilab.remeet.shared.ui.components.ActionButtonTone
 import cn.helilab.remeet.shared.ui.components.ConfirmDialog
 import cn.helilab.remeet.shared.ui.components.InputDialog
 import cn.helilab.remeet.shared.ui.components.SectionHeader
+import cn.helilab.remeet.shared.ui.components.SegmentedChoice
 import cn.helilab.remeet.shared.ui.components.StatusPill
 import cn.helilab.remeet.shared.ui.components.TagPill
 import cn.helilab.remeet.shared.ui.components.contentColor
 import cn.helilab.remeet.shared.ui.components.engineModeDisplayName
 import cn.helilab.remeet.shared.ui.components.formatBytesGb
 import cn.helilab.remeet.shared.ui.components.formatSpeedMbPerSec
+import cn.helilab.remeet.shared.ui.theme.LocalGlassBackdrop
 import cn.helilab.remeet.shared.ui.theme.glassSurface
 import cn.helilab.remeet.shared.ui.theme.successColor
 import cn.helilab.remeet.shared.ui.theme.warningColor
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Mic
@@ -90,6 +97,16 @@ fun ModelsScreen(
     val confirmDelete = remember { mutableStateOf<ModelDescriptor?>(null) }
     val sideloadTarget = remember { mutableStateOf<ModelDescriptor?>(null) }
     val sideloadPath = rememberTextFieldState("")
+    val showImportDialog = remember { mutableStateOf(false) }
+    val asrModels = remember(state.customModels) {
+        ModelCatalog.asrModels + state.customModels.filter { it.family == ModelFamily.ASR }
+    }
+    val mtModels = remember(state.customModels) {
+        ModelCatalog.mtModels + state.customModels.filter { it.family == ModelFamily.MT }
+    }
+    val correctionModels = remember(state.customModels) {
+        ModelCatalog.correctionModels + state.customModels.filter { it.family == ModelFamily.CORRECTION }
+    }
 
     val showSidebar = window.layoutMode == LayoutMode.EXPANDED
     val columns = if (window.layoutMode == LayoutMode.COMPACT) 1 else 2
@@ -112,6 +129,18 @@ fun ModelsScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     StorageNoteCard()
+                    Spacer(Modifier.height(12.dp))
+                    ActionButton(
+                        onClick = { showImportDialog.value = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        tone = ActionButtonTone.Neutral,
+                    ) {
+                        Text(
+                            text = "导入模型（本地 / URL）",
+                            color = ActionButtonTone.Neutral.contentColor(),
+                            style = MiuixTheme.textStyles.button,
+                        )
+                    }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     ModelGrid(
@@ -119,8 +148,12 @@ fun ModelsScreen(
                         actions = actions,
                         columns = columns,
                         includeOverview = false,
+                        asrModels = asrModels,
+                        mtModels = mtModels,
+                        correctionModels = correctionModels,
                         onDelete = { confirmDelete.value = it },
                         onSideload = { sideloadTarget.value = it },
+                        onImport = { showImportDialog.value = true },
                     )
                 }
             }
@@ -130,8 +163,12 @@ fun ModelsScreen(
                 actions = actions,
                 columns = columns,
                 includeOverview = true,
+                asrModels = asrModels,
+                mtModels = mtModels,
+                correctionModels = correctionModels,
                 onDelete = { confirmDelete.value = it },
                 onSideload = { sideloadTarget.value = it },
+                onImport = { showImportDialog.value = true },
             )
         }
     }
@@ -140,7 +177,7 @@ fun ModelsScreen(
         ConfirmDialog(
             show = true,
             title = "删除模型",
-            message = "将删除「${model.displayName}」（${formatBytesGb(model.sizeBytes)}）。删除后需重新下载或侧载才能使用。",
+            message = "将删除「${model.displayName}」（${if (model.sizeBytes > 0L) formatBytesGb(model.sizeBytes) else "大小未知"}）。删除后需重新下载、侧载或通过 URL 导入才能使用。",
             onConfirm = {
                 confirmDelete.value = null
                 actions.deleteModel(model.id)
@@ -157,7 +194,12 @@ fun ModelsScreen(
             title = "侧载模型",
             label = "GGUF 文件绝对路径",
             state = sideloadPath,
-            summary = "把 ${model.fileName} 复制到应用可读取的位置后填写完整路径。将校验 SHA-256，不一致会拒绝导入。",
+            summary = "把 ${model.fileName} 复制到应用可读取的位置后填写完整路径。" +
+                if (model.sha256.isBlank()) {
+                    "该模型未设置 SHA-256，将不做哈希校验直接导入。"
+                } else {
+                    "将校验 SHA-256，不一致会拒绝导入。"
+                },
             confirmLabel = "导入并校验",
             onConfirm = {
                 val path = sideloadPath.text.toString()
@@ -171,6 +213,132 @@ fun ModelsScreen(
             },
         )
     }
+
+    if (showImportDialog.value) {
+        ImportModelDialog(
+            onDismiss = { showImportDialog.value = false },
+            onImportUrl = { url, family, name, sha ->
+                showImportDialog.value = false
+                actions.importModelFromUrl(url, family, name, sha)
+            },
+            onImportLocal = { family, name, sha ->
+                showImportDialog.value = false
+                actions.pickAndImportLocalModel(family, name, sha)
+            },
+        )
+    }
+}
+
+/**
+ * 通用模型导入：支持「本地文件」（系统文件选择器选 `.gguf`）与「URL 下载」两种来源，
+ * 均需选择槽位类型（语音 / 翻译 / 订正），可选填写展示名与 SHA-256。
+ * 导入完成后模型归入所选槽位，可在卡片上点击「选用」。
+ */
+@Composable
+private fun ImportModelDialog(
+    onDismiss: () -> Unit,
+    onImportUrl: (url: String, family: ModelFamily, displayName: String?, sha256: String?) -> Unit,
+    onImportLocal: (family: ModelFamily, displayName: String?, sha256: String?) -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val urlState = rememberTextFieldState("")
+    val nameState = rememberTextFieldState("")
+    val shaState = rememberTextFieldState("")
+    val families = listOf(ModelFamily.ASR, ModelFamily.MT, ModelFamily.CORRECTION)
+    val familyLabels = listOf("语音转写", "本地翻译", "会议订正")
+    val modeLabels = listOf("本地文件", "URL 下载")
+    var selectedFamily by remember { mutableStateOf(0) }
+    var selectedMode by remember { mutableStateOf(0) }
+    val isUrlMode = selectedMode == 1
+
+    GlassDialog(
+        onDismissRequest = onDismiss,
+        show = true,
+        backdrop = LocalGlassBackdrop.current,
+        title = "导入模型",
+        summary = "支持从本地选择 GGUF 文件或填写 URL 直接下载；导入后按所选类型加入对应槽位，可在卡片上「选用」。",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "导入来源",
+                style = MiuixTheme.textStyles.footnote1,
+                color = scheme.onSurfaceSecondary,
+            )
+            SegmentedChoice(
+                options = modeLabels,
+                selectedIndex = selectedMode,
+                onSelected = { selectedMode = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (isUrlMode) {
+                GlassTextField(
+                    state = urlState,
+                    label = "模型下载地址（https://…/model.gguf）",
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    useLabelAsPlaceholder = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Text(
+                    text = "点击下方按钮后在系统文件选择器中选择 .gguf 文件，文件将复制到应用模型目录。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = scheme.onSurfaceSecondary,
+                )
+            }
+            Text(
+                text = "导入类型（槽位）",
+                style = MiuixTheme.textStyles.footnote1,
+                color = scheme.onSurfaceSecondary,
+            )
+            SegmentedChoice(
+                options = familyLabels,
+                selectedIndex = selectedFamily,
+                onSelected = { selectedFamily = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GlassTextField(
+                state = nameState,
+                label = "展示名称（可选，默认取文件名）",
+                lineLimits = TextFieldLineLimits.SingleLine,
+                useLabelAsPlaceholder = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GlassTextField(
+                state = shaState,
+                label = "SHA-256（可选，留空不校验哈希）",
+                lineLimits = TextFieldLineLimits.SingleLine,
+                useLabelAsPlaceholder = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("取消", style = MiuixTheme.textStyles.button)
+                }
+                GlassDialogButton(
+                    onClick = {
+                        val name = nameState.text.toString().takeIf { it.isNotBlank() }
+                        val sha = shaState.text.toString().takeIf { it.isNotBlank() }
+                        if (isUrlMode) {
+                            onImportUrl(urlState.text.toString(), families[selectedFamily], name, sha)
+                        } else {
+                            onImportLocal(families[selectedFamily], name, sha)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = !isUrlMode || urlState.text.isNotBlank(),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    Text(if (isUrlMode) "导入并下载" else "选择文件并导入", style = MiuixTheme.textStyles.button)
+                }
+            }
+        }
+    }
 }
 
 /** 响应式模型网格：总览（可选）+ 三个模型家族的标题与卡片。 */
@@ -180,8 +348,12 @@ private fun ModelGrid(
     actions: AppActions,
     columns: Int,
     includeOverview: Boolean,
+    asrModels: List<ModelDescriptor>,
+    mtModels: List<ModelDescriptor>,
+    correctionModels: List<ModelDescriptor>,
     onDelete: (ModelDescriptor) -> Unit,
     onSideload: (ModelDescriptor) -> Unit,
+    onImport: () -> Unit,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
@@ -200,11 +372,11 @@ private fun ModelGrid(
                 icon = MiuixIcons.Symbol.Mic,
                 title = "语音模型 · Qwen3-ASR-1.7B",
                 subtitle = "transcribe.cpp 本地转写 · 会议 / 导入录音都需要",
-                models = ModelCatalog.asrModels,
+                models = asrModels,
                 state = state,
             )
         }
-        items(ModelCatalog.asrModels, key = { it.id }) { model ->
+        items(asrModels, key = { it.id }) { model ->
             ModelCard(
                 model = model,
                 state = state,
@@ -214,6 +386,7 @@ private fun ModelGrid(
                 onVerify = { actions.verifyModel(model.id) },
                 onDelete = { onDelete(model) },
                 onSideload = { onSideload(model) },
+                onSelect = { actions.selectModel(model.id) },
             )
         }
 
@@ -222,11 +395,11 @@ private fun ModelGrid(
                 icon = MiuixIcons.Symbol.Translate,
                 title = "翻译模型 · Hy-MT3",
                 subtitle = "llama.cpp 本地翻译 · 可选能力",
-                models = ModelCatalog.mtModels,
+                models = mtModels,
                 state = state,
             )
         }
-        items(ModelCatalog.mtModels, key = { it.id }) { model ->
+        items(mtModels, key = { it.id }) { model ->
             ModelCard(
                 model = model,
                 state = state,
@@ -236,6 +409,7 @@ private fun ModelGrid(
                 onVerify = { actions.verifyModel(model.id) },
                 onDelete = { onDelete(model) },
                 onSideload = { onSideload(model) },
+                onSelect = { actions.selectModel(model.id) },
             )
         }
 
@@ -244,11 +418,11 @@ private fun ModelGrid(
                 icon = MiuixIcons.Symbol.Document,
                 title = "订正模型 · Qwen3.8-4B-Distill",
                 subtitle = "会议结束后按需加载，订正错别字 / 标点 / 断句",
-                models = ModelCatalog.correctionModels,
+                models = correctionModels,
                 state = state,
             )
         }
-        items(ModelCatalog.correctionModels, key = { it.id }) { model ->
+        items(correctionModels, key = { it.id }) { model ->
             ModelCard(
                 model = model,
                 state = state,
@@ -258,6 +432,7 @@ private fun ModelGrid(
                 onVerify = { actions.verifyModel(model.id) },
                 onDelete = { onDelete(model) },
                 onSideload = { onSideload(model) },
+                onSelect = { actions.selectModel(model.id) },
             )
         }
 
@@ -275,10 +450,21 @@ private fun ModelGrid(
                     color = MiuixTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "GGUF 模型不随 APK 打包，首次使用需下载或侧载。下载使用断点续传，完成后进行 SHA-256 校验，校验失败不会落盘。侧载文件的 SHA-256 必须与目录一致。所有模型与音频均留在本机。",
+                    text = "GGUF 模型不随 APK 打包，首次使用需下载或侧载。下载使用断点续传，完成后进行 SHA-256 校验，校验失败不会落盘。侧载文件的 SHA-256 必须与目录一致。也可以通过「导入模型」从本地文件或 URL 导入其它 GGUF 大模型，按类型加入对应槽位。所有模型与音频均留在本机。",
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 )
+                ActionButton(
+                    onClick = onImport,
+                    modifier = Modifier.fillMaxWidth(),
+                    tone = ActionButtonTone.Neutral,
+                ) {
+                    Text(
+                        text = "导入模型（本地 / URL）",
+                        color = ActionButtonTone.Neutral.contentColor(),
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
                 if (columns == 1) {
                     ActionButton(
                         onClick = { actions.refreshModels() },
@@ -355,8 +541,9 @@ private fun ModelOverviewPanel(
     onRefresh: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
-    val total = ModelCatalog.all.size
-    val installed = ModelCatalog.all.count {
+    val allModels = ModelCatalog.all + state.customModels
+    val total = allModels.size
+    val installed = allModels.count {
         (state.models[it.id] ?: ModelInstallState.NotInstalled) == ModelInstallState.Installed
     }
     val fraction = if (total > 0) installed.toFloat() / total.toFloat() else 0f
@@ -512,6 +699,7 @@ private fun ModelCard(
     onVerify: () -> Unit,
     onDelete: () -> Unit,
     onSideload: () -> Unit,
+    onSelect: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
     val shape = GlassShape(22.dp)
@@ -552,7 +740,10 @@ private fun ModelCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TagPill(text = model.quantization)
-            TagPill(text = formatBytesGb(model.sizeBytes))
+            TagPill(
+                text = if (model.sizeBytes > 0L) formatBytesGb(model.sizeBytes) else "大小未知",
+            )
+            if (model.custom) TagPill(text = "自定义")
             if (isCurrent) {
                 TagPill(
                     text = "当前选用",
@@ -569,11 +760,15 @@ private fun ModelCard(
 
         ModelCardActions(
             installState = installState,
+            isCurrent = isCurrent,
+            canDownload = model.downloadUrl.isNotBlank(),
+            allowSideload = !model.custom || model.downloadUrl.isBlank(),
             onDownload = onDownload,
             onCancel = onCancel,
             onVerify = onVerify,
             onDelete = onDelete,
             onSideload = onSideload,
+            onSelect = onSelect,
         )
     }
 }
@@ -581,27 +776,36 @@ private fun ModelCard(
 @Composable
 private fun ModelCardActions(
     installState: ModelInstallState,
+    isCurrent: Boolean,
+    canDownload: Boolean,
+    allowSideload: Boolean,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onVerify: () -> Unit,
     onDelete: () -> Unit,
     onSideload: () -> Unit,
+    onSelect: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
     when (installState) {
         is ModelInstallState.Downloading -> {
-            val fraction = if (installState.totalBytes > 0L) {
+            val knownTotal = installState.totalBytes > 0L
+            val fraction = if (knownTotal) {
                 (installState.bytesDownloaded.toFloat() / installState.totalBytes.toFloat()).coerceIn(0f, 1f)
             } else {
                 0f
             }
             LinearProgressIndicator(
-                progress = fraction,
+                progress = if (knownTotal) fraction else null,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
                 height = 6.dp,
             )
             Text(
-                text = "${formatBytesGb(installState.bytesDownloaded)} / ${formatBytesGb(installState.totalBytes)} · ${formatSpeedMbPerSec(installState.bytesPerSecond)}",
+                text = if (knownTotal) {
+                    "${formatBytesGb(installState.bytesDownloaded)} / ${formatBytesGb(installState.totalBytes)} · ${formatSpeedMbPerSec(installState.bytesPerSecond)}"
+                } else {
+                    "已下载 ${formatBytesGb(installState.bytesDownloaded)} · ${formatSpeedMbPerSec(installState.bytesPerSecond)}"
+                },
                 style = MiuixTheme.textStyles.footnote1,
                 color = scheme.onSurfaceVariantSummary,
             )
@@ -634,17 +838,33 @@ private fun ModelCardActions(
                 color = scheme.error,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton(onClick = onDownload, modifier = Modifier.weight(1f)) {
-                    Text("重试下载", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                if (canDownload) {
+                    ActionButton(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                        Text("重试下载", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                    }
+                } else {
+                    ActionButton(onClick = onSideload, modifier = Modifier.weight(1f)) {
+                        Text("本地导入", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                    }
                 }
-                ActionButton(onClick = onSideload, modifier = Modifier.weight(1f), tone = ActionButtonTone.Neutral) {
-                    Text("侧载导入", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                if (allowSideload && canDownload) {
+                    ActionButton(onClick = onSideload, modifier = Modifier.weight(1f), tone = ActionButtonTone.Neutral) {
+                        Text("侧载导入", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                    }
                 }
             }
         }
 
         is ModelInstallState.Installed -> {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isCurrent) {
+                    ActionButton(
+                        onClick = onSelect,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("选用", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                    }
+                }
                 ActionButton(
                     onClick = onVerify,
                     modifier = Modifier.weight(1f),
@@ -664,18 +884,29 @@ private fun ModelCardActions(
 
         ModelInstallState.NotInstalled -> {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton(
-                    onClick = onDownload,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("下载", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                if (canDownload) {
+                    ActionButton(
+                        onClick = onDownload,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("下载", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                    }
+                } else {
+                    ActionButton(
+                        onClick = onSideload,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("本地导入", color = ActionButtonTone.Primary.contentColor(), style = MiuixTheme.textStyles.button)
+                    }
                 }
-                ActionButton(
-                    onClick = onSideload,
-                    modifier = Modifier.weight(1f),
-                    tone = ActionButtonTone.Neutral,
-                ) {
-                    Text("侧载导入", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                if (allowSideload && canDownload) {
+                    ActionButton(
+                        onClick = onSideload,
+                        modifier = Modifier.weight(1f),
+                        tone = ActionButtonTone.Neutral,
+                    ) {
+                        Text("侧载导入", color = ActionButtonTone.Neutral.contentColor(), style = MiuixTheme.textStyles.button)
+                    }
                 }
             }
         }

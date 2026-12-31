@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "transcribe.h"
+#include "gguf.h"
+#include "wav2vec2.h"
 
 namespace {
 
@@ -73,11 +75,43 @@ std::string errorJson(const std::string& message) {
     return "{\"error\":\"" + jsonEscape(message.c_str()) + "\"}";
 }
 
-struct AsrHandle {
-    explicit AsrHandle(transcribe_session* s) : session(s) {}
-    ~AsrHandle() { if (session) transcribe_session_free(session); }
-    transcribe_session* session;
+enum class AsrBackend {
+    TRANSCRIBE,  // transcribe.cpp（Qwen3-ASR 等）
+    WAV2VEC2,    // wav2vec2.cpp（MMS / Wav2Vec2ForCTC GGUF）
 };
+
+struct AsrHandle {
+    explicit AsrHandle(AsrBackend b) : backend(b) {}
+    ~AsrHandle() {
+        if (backend == AsrBackend::TRANSCRIBE) {
+            if (session) transcribe_session_free(session);
+        } else if (backend == AsrBackend::WAV2VEC2) {
+            if (wav2vec2) wav2vec2_free(wav2vec2);
+        }
+    }
+    AsrBackend backend;
+    transcribe_session* session = nullptr;
+    wav2vec2_context* wav2vec2 = nullptr;
+};
+
+// 读取 GGUF 元数据中的 general.architecture（失败返回空串）。
+// 用于在加载前分派后端：wav2vec2 交给 wav2vec2.cpp，其余交给 transcribe.cpp。
+std::string detectArchitecture(const std::string& path) {
+    gguf_init_params meta_p = {true, nullptr};
+    gguf_context* gctx = gguf_init_from_file(path.c_str(), meta_p);
+    if (!gctx) return "";
+    std::string arch;
+    int64_t idx = gguf_find_key(gctx, "general.architecture");
+    if (idx >= 0) {
+        const char* v = gguf_get_val_str(gctx, idx);
+        if (v) arch = v;
+    }
+    if (arch.empty() && gguf_find_key(gctx, "wav2vec2.hidden_size") >= 0) {
+        arch = "wav2vec2";
+    }
+    gguf_free(gctx);
+    return arch;
+}
 
 // 句柄表：向 Kotlin 返回小的正整数 id（ARM64 上裸指针是负数，会被 `handle <= 0` 误判为失败）。
 // id 恒 > 0；失败返回负数（由调用方编码为 -status）。
@@ -120,6 +154,35 @@ Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeLoadModel(
 
     Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeInit(env, nullptr);
 
+    // 按 GGUF 架构分派：wav2vec2（MMS 等 CTC 模型）走 wav2vec2.cpp 后端
+    const std::string arch = detectArchitecture(pathCopy);
+    if (arch == "wav2vec2") {
+        wav2vec2_params wp = wav2vec2_default_params();
+        wp.n_threads = threads > 0 ? threads : 4;
+        wp.use_gpu = false;
+        wp.print_timings = false;
+        wp.print_model_info = false;
+        wav2vec2_context* wctx = wav2vec2_init(pathCopy.c_str(), wp);
+        if (!wctx) {
+            __android_log_print(ANDROID_LOG_ERROR, kTag,
+                                "wav2vec2_init(%s) failed (invalid/incomplete GGUF)",
+                                pathCopy.c_str());
+            return -4L;  // GGUF 不完整或不是有效的 wav2vec2 模型
+        }
+        auto* handle = new AsrHandle(AsrBackend::WAV2VEC2);
+        handle->wav2vec2 = wctx;
+        jlong id;
+        {
+            std::lock_guard<std::mutex> lock(g_handles_mutex);
+            id = g_next_handle_id++;
+            g_handles[id] = handle;
+        }
+        __android_log_print(ANDROID_LOG_INFO, kTag,
+                            "ASR model loaded (wav2vec2): %s (threads=%d, handle=%lld)",
+                            pathCopy.c_str(), wp.n_threads, static_cast<long long>(id));
+        return id;
+    }
+
     transcribe_model_load_params lp;
     transcribe_model_load_params_init(&lp);
     lp.backend = TRANSCRIBE_BACKEND_CPU;
@@ -137,7 +200,8 @@ Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeLoadModel(
                             pathCopy.c_str(), statusName(st).c_str());
         return -static_cast<jlong>(st > 0 ? st : 99);
     }
-    auto* handle = new AsrHandle(session);
+    auto* handle = new AsrHandle(AsrBackend::TRANSCRIBE);
+    handle->session = session;
     jlong id;
     {
         std::lock_guard<std::mutex> lock(g_handles_mutex);
@@ -157,7 +221,10 @@ Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeTranscribe(
         return makeString(env, errorJson("unsupported sample rate; 16 kHz mono required"));
     }
     auto* handle = toHandle(h);
-    if (!handle || !handle->session) return makeString(env, errorJson("invalid handle"));
+    if (!handle) return makeString(env, errorJson("invalid handle"));
+    if (handle->backend == AsrBackend::TRANSCRIBE && !handle->session) {
+        return makeString(env, errorJson("invalid handle"));
+    }
 
     const jsize n = env->GetArrayLength(jPcm);
     if (n <= 0) return makeString(env, errorJson("empty audio chunk"));
@@ -170,6 +237,21 @@ Java_cn_helilab_remeet_shared_inference_TranscribeNative_nativeTranscribe(
             pcm[static_cast<size_t>(i)] = static_cast<float>(raw[i]) / 32768.0f;
         }
         env->ReleaseShortArrayElements(jPcm, raw, JNI_ABORT);
+    }
+
+    if (handle->backend == AsrBackend::WAV2VEC2) {
+        // CNN 特征提取至少需要约 325 个采样点（7 层卷积后至少 1 帧），过短直接返回空文本
+        if (n < 400) {
+            return makeString(env, "{\"text\":\"\",\"language\":\"\"}");
+        }
+        const int rc = wav2vec2_full(handle->wav2vec2, pcm.data(), static_cast<int>(pcm.size()));
+        if (rc != 0) {
+            __android_log_print(ANDROID_LOG_WARN, kTag, "wav2vec2_full failed: rc=%d", rc);
+            return makeString(env, errorJson("wav2vec2 inference failed"));
+        }
+        const char* text = wav2vec2_full_get_text(handle->wav2vec2);
+        std::string json = "{\"text\":\"" + jsonEscape(text ? text : "") + "\",\"language\":\"\"}";
+        return makeString(env, json);
     }
 
     transcribe_run_params rp;

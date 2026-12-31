@@ -23,7 +23,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -82,6 +84,7 @@ private data class ExportRequest(val format: String, val isRecording: Boolean = 
  * - 详情顶部提供「录音回放」玻璃控制条：播放 / 暂停、进度拖动、逐句定位（点击时间码跳转）；
  * - 导出：SRT / VTT / TXT / 录音都提供「另存为文档（SAF）」与「分享」两条路径。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun HistoryScreen(
     state: AppUiState,
@@ -135,6 +138,8 @@ fun HistoryScreen(
         }
     } else {
         if (selected != null) {
+            // 系统返回（手势 / 返回键）逐级返回会议列表，而不是直接退出应用。
+            BackHandler(enabled = true) { actions.closeSessionDetail() }
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 SessionDetailPane(
                     session = selected,

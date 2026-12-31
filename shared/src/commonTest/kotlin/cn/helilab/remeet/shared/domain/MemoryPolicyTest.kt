@@ -223,4 +223,77 @@ class MemoryPolicyTest {
         assertEquals(2, MemoryPolicy.threadCount(ThreadMode.BALANCED, weak))
         assertEquals(2, MemoryPolicy.threadCount(ThreadMode.PERFORMANCE, weak))
     }
+
+    // ---------------------------------------------------------------------
+    // resolveAsrModel（按已安装模型回退）
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun resolveAsrModelFallsBackToAnyInstalledQuantizationWithinRam() {
+        // 16GB 设备默认偏好 Q4_K_M，但只装了 Q5_K_M：应识别并可用 Q5_K_M。
+        val device16Gb = DeviceProfile(totalRamMb = 15_082, availRamMb = 1_800)
+        val installed = setOf(ModelCatalog.ASR_Q5_K_M.id)
+        assertEquals(
+            ModelCatalog.ASR_Q5_K_M,
+            MemoryPolicy.resolveAsrModel(device16Gb, "Q4_K_M") { it.id in installed },
+        )
+        // 一个都没装：返回推荐档，供 UI 提示「未安装」。
+        assertEquals(
+            ModelCatalog.ASR_Q4_K_M,
+            MemoryPolicy.resolveAsrModel(device16Gb, "Q4_K_M") { false },
+        )
+        // 6GB 设备只装 Q8_0（超出内存档）：不可用，回退推荐档。
+        val installedQ8 = setOf(ModelCatalog.ASR_Q8_0.id)
+        assertEquals(
+            ModelCatalog.ASR_Q4_K_M,
+            MemoryPolicy.resolveAsrModel(phone6Gb, "Q4_K_M") { it.id in installedQ8 },
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // canRunCorrection（订正就绪识别）
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun canRunCorrectionUsesTotalRamInsteadOfTransientAvailableRam() {
+        // 16GB 设备瞬时可用仅 1.8GB（后台缓存 / MIUI 统计口径），已安装的订正模型仍应就绪。
+        val device16GbLowAvail = DeviceProfile(totalRamMb = 15_082, availRamMb = 1_800)
+        assertTrue(
+            MemoryPolicy.canRunCorrection(
+                device16GbLowAvail,
+                ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M,
+            ),
+        )
+        // 总内存档位不足（6GB）时仍未就绪。
+        assertFalse(
+            MemoryPolicy.canRunCorrection(
+                phone6Gb.copy(availRamMb = 5_000),
+                ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M,
+            ),
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // 自定义 URL 模型辅助解析
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun deriveGgufFileNameAcceptsOnlyGgufUrls() {
+        assertEquals(
+            "Qwen3-ASR-1.7B-Q4_K_M.gguf",
+            ModelCatalog.deriveGgufFileName(
+                "https://huggingface.co/demo/model/resolve/main/Qwen3-ASR-1.7B-Q4_K_M.gguf?download=true",
+            ),
+        )
+        assertEquals(null, ModelCatalog.deriveGgufFileName("https://example.com/model.bin"))
+        assertEquals(null, ModelCatalog.deriveGgufFileName("https://example.com/"))
+    }
+
+    @Test
+    fun deriveQuantizationParsesCommonGgufSuffixes() {
+        assertEquals("Q4_K_M", ModelCatalog.deriveQuantization("Qwen3-ASR-1.7B-Q4_K_M.gguf"))
+        assertEquals("Q8_0", ModelCatalog.deriveQuantization("Hy-MT3-1.8B-Q8_0.gguf"))
+        assertEquals("IQ4_XS", ModelCatalog.deriveQuantization("demo-IQ4_XS.gguf"))
+        assertEquals("自定义", ModelCatalog.deriveQuantization("custom-model.gguf"))
+    }
 }

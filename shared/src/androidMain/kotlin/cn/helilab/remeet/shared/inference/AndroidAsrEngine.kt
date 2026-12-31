@@ -59,7 +59,7 @@ class AndroidAsrEngine(
                     throw InferenceException("语音模型加载异常：${t.message}", t)
                 }
                 if (newHandle <= 0L) {
-                    throw InferenceException("语音模型加载失败（code=$newHandle）")
+                    throw InferenceException(describeLoadFailure(model, newHandle))
                 }
                 handle = newHandle
                 Log.i(
@@ -105,6 +105,35 @@ class AndroidAsrEngine(
         } catch (t: Throwable) {
             Log.w(TAG, "释放 ASR 句柄失败（handle=$h）", t)
         }
+    }
+
+    /**
+     * 将原生 `transcribe_status` 错误码（JNI 返回 -status）翻译成用户可理解的原因与处理建议，
+     * 并带上模型文件名，便于定位（例如把翻译/对话用 GGUF 误导入语音槽位时会得到 -5）。
+     */
+    private fun describeLoadFailure(model: ModelSpec, code: Long): String {
+        val status = -code
+        val fileName = model.path.substringAfterLast('/').ifBlank { model.modelId }
+        val (reason, hint) = when (status) {
+            1L -> "模型路径参数无效" to "请重新下载或导入模型"
+            2L -> "无法读取模型路径" to "请重新下载或导入模型"
+            3L -> "模型文件不存在或不可读" to "文件可能已被移动或删除，请重新下载"
+            4L -> "模型文件不是有效的 GGUF" to "文件可能已损坏或结构不完整（如转换缺失张量），请重新下载、校验或重新转换"
+            5L -> "不支持的模型架构" to
+                "当前语音引擎支持 Qwen3-ASR 与 Wav2Vec2（MMS 等）GGUF，请确认导入的是语音转写模型且未把翻译/对话模型误选到语音槽位"
+            6L -> "不支持的模型变体" to "该 GGUF 的结构或量化与语音引擎不兼容，请更换官方提供的模型文件"
+            7L -> "内存不足" to "设备可用内存不足以加载该模型，请关闭后台应用或改用更小的量化档"
+            8L -> "推理后端初始化失败" to "请确认设备为 arm64-v8a 且系统运行正常后重试"
+            9L -> "不支持的音频采样率" to "内部错误，请重试"
+            10L -> "不支持的语言设置" to "请改用自动识别或切换支持的语言"
+            11L -> "不支持的任务类型" to "内部错误，请重试"
+            12L -> "不支持的时间戳粒度" to "内部错误，请重试"
+            13L -> "加载过程被中止" to "请重试"
+            14L -> "原生接口版本不匹配" to "请更新应用安装包"
+            99L -> "原生引擎返回未知失败" to "请查看日志或重试"
+            else -> "未知错误" to "请查看日志或重试"
+        }
+        return "语音模型加载失败：$reason（模型：$fileName，错误码 $code）。$hint"
     }
 
     private fun parseTranscribeResult(raw: String): AsrResult {

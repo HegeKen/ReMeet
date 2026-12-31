@@ -14,6 +14,7 @@ import cn.helilab.remeet.shared.inference.AndroidCorrectionEngine
 import cn.helilab.remeet.shared.inference.AndroidTranslationEngine
 import cn.helilab.remeet.shared.inference.LlamaNative
 import cn.helilab.remeet.shared.inference.TranscribeNative
+import cn.helilab.remeet.shared.model.AndroidModelFilePicker
 import cn.helilab.remeet.shared.model.AndroidModelStore
 import cn.helilab.remeet.shared.model.ModelStore
 import cn.helilab.remeet.shared.platform.AudioImportService
@@ -22,6 +23,7 @@ import cn.helilab.remeet.shared.platform.AudioRecordingStore
 import cn.helilab.remeet.shared.platform.DeviceProfileProvider
 import cn.helilab.remeet.shared.platform.DocumentExportService
 import cn.helilab.remeet.shared.platform.FileExportService
+import cn.helilab.remeet.shared.platform.ModelFilePicker
 import cn.helilab.remeet.shared.platform.NativeLibraryInfo
 import cn.helilab.remeet.shared.platform.PlatformServices
 import cn.helilab.remeet.shared.platform.SessionKeepAlive
@@ -69,6 +71,10 @@ object AppGraph {
     lateinit var audioImportService: AndroidAudioImportService
         private set
 
+    /** 本地 GGUF 模型文件选择服务（MainActivity 需注入 ActivityResultLauncher）。 */
+    lateinit var modelFilePicker: AndroidModelFilePicker
+        private set
+
     /** 历史录音应用内回放服务。 */
     lateinit var audioPlaybackService: AndroidAudioPlaybackService
         private set
@@ -99,6 +105,7 @@ object AppGraph {
         val documentExportLocal = AndroidDocumentExportService(appContext, scope)
         val audioImportLocal = AndroidAudioImportService(appContext, scope)
         val audioPlaybackLocal = AndroidAudioPlaybackService(appContext, scope)
+        val modelFilePickerLocal = AndroidModelFilePicker(appContext, scope)
         val sessionKeepAliveLocal = AndroidSessionKeepAlive(appContext)
 
         val servicesLocal = object : PlatformServices {
@@ -111,6 +118,7 @@ object AppGraph {
             override val fileExportService: FileExportService = fileExportLocal
             override val documentExportService: DocumentExportService = documentExportLocal
             override val audioImportService: AudioImportService = audioImportLocal
+            override val modelFilePicker: ModelFilePicker = modelFilePickerLocal
             override val audioPlaybackService: AudioPlaybackService = audioPlaybackLocal
             override val sessionKeepAlive: SessionKeepAlive = sessionKeepAliveLocal
             override val clock: () -> Long = { System.currentTimeMillis() }
@@ -130,6 +138,7 @@ object AppGraph {
         audioCapture = audioCaptureLocal
         documentExportService = documentExportLocal
         audioImportService = audioImportLocal
+        modelFilePicker = modelFilePickerLocal
         audioPlaybackService = audioPlaybackLocal
         services = servicesLocal
         controller = AppController(

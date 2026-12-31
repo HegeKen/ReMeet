@@ -54,8 +54,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 可通过 -Premeet.versionCode / -Premeet.versionName 覆盖（CI 打 tag 发布时使用）
-        versionCode = providers.gradleProperty("remeet.versionCode").orNull?.toInt() ?: 2
-        versionName = providers.gradleProperty("remeet.versionName").orNull?.takeIf { it.isNotBlank() } ?: "1.1.0"
+        versionCode = providers.gradleProperty("remeet.versionCode").orNull?.toInt() ?: 3
+        versionName = providers.gradleProperty("remeet.versionName").orNull?.takeIf { it.isNotBlank() } ?: "1.2.0"
 
         ndk {
             // 7B 模型在 32 位设备上不可行，只保留 arm64-v8a

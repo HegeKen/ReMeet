@@ -138,6 +138,26 @@ interface AudioImportService {
     fun pickAudio(onPicked: (PickedAudio?) -> Unit): Boolean
 }
 
+/** 用户从系统文件选择器选中的本地 GGUF 模型文件。 */
+class PickedModelFile(
+    /** 文件原始名称（如 `Qwen3-ASR-1.7B-Q4_K_M.gguf`）。 */
+    val displayName: String,
+    /** 可供模型仓库读取的地址（Android 端为 `content://` URI）。 */
+    val uri: String,
+)
+
+/**
+ * 本地 GGUF 模型文件选择（系统文档选择器）。
+ * 选中后交给模型仓库复制到应用模型目录并校验，无需用户手动输入绝对路径。
+ */
+interface ModelFilePicker {
+    /**
+     * 弹出系统文件选择器；选中后回调文件信息（取消 / 失败回调 null）。
+     * @return 是否成功发起选择器。
+     */
+    fun pickGguf(onPicked: (PickedModelFile?) -> Unit): Boolean
+}
+
 /** 应用内回放的状态（供历史页的播放控制条消费）。 */
 data class AudioPlaybackState(
     val sessionId: String? = null,
@@ -193,6 +213,8 @@ interface PlatformServices {
     val documentExportService: DocumentExportService
     /** 会议录音导入（系统文件选择器 → 解码 → 转写）。 */
     val audioImportService: AudioImportService
+    /** 本地 GGUF 模型文件选择（通用导入 → 本地文件）。 */
+    val modelFilePicker: ModelFilePicker
     /** 历史会议录音的应用内回放。 */
     val audioPlaybackService: AudioPlaybackService
     /** 会议录音期间的后台保活（熄屏继续录音）。 */

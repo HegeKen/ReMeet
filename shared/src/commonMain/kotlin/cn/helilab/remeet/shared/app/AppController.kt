@@ -26,9 +26,11 @@ import cn.helilab.remeet.shared.inference.ModelSpec
 import cn.helilab.remeet.shared.inference.TranslationEngine
 import cn.helilab.remeet.shared.model.ModelCatalog
 import cn.helilab.remeet.shared.model.ModelDescriptor
+import cn.helilab.remeet.shared.model.ModelFamily
 import cn.helilab.remeet.shared.model.ModelInstallState
 import cn.helilab.remeet.shared.model.ModelStore
 import cn.helilab.remeet.shared.platform.PickedAudio
+import cn.helilab.remeet.shared.platform.PickedModelFile
 import cn.helilab.remeet.shared.platform.PlatformServices
 import cn.helilab.remeet.shared.session.MeetingOrchestrator
 import cn.helilab.remeet.shared.session.ModelLifecycleManager
@@ -72,6 +74,12 @@ class AppController(
     private var profile: DeviceProfile = DeviceProfile(totalRamMb = 0, availRamMb = 0)
     private var activeSessionId: String? = null
 
+    /** 用户通过 URL 导入的自定义模型（与 [AppSettings.customModels] 同步）。 */
+    private var customModels: List<ModelDescriptor> = emptyList()
+
+    /** 已订阅安装状态流的内置 / 自定义模型 id（避免重复订阅）。 */
+    private val observedModelIds = mutableSetOf<String>()
+
     /** 订正串行化：同一时刻只允许一场订正，避免并发加载 4B 模型。 */
     private val correctionMutex = Mutex()
 
@@ -99,6 +107,7 @@ class AppController(
         scope.launch {
             val loadedSettings = runCatching { services.settingsStore.load() }.getOrDefault(AppSettings())
             settings = loadedSettings
+            customModels = loadedSettings.customModels
             val loadedProfile = runCatching { services.deviceProfileProvider.snapshot() }
                 .getOrDefault(DeviceProfile(totalRamMb = 0, availRamMb = 0))
             profile = loadedProfile
@@ -125,11 +134,12 @@ class AppController(
                     }
                 }
                 .sortedByDescending { it.startedAtMs }
-            runCatching { modelStore.refresh() }
+            runCatching { modelStore.refresh(allModels()) }
 
             _state.update {
                 it.copy(
                     settings = loadedSettings,
+                    customModels = customModels,
                     deviceProfile = loadedProfile,
                     nativeInfo = nativeInfo,
                     sessions = sessions,
@@ -164,20 +174,8 @@ class AppController(
             }
             recomputeReadiness()
 
-            // 订阅所有模型安装状态
-            ModelCatalog.all.forEach { descriptor ->
-                scope.launch {
-                    modelStore.observeState(descriptor.id).collect { install ->
-                        _state.update { s -> s.copy(models = s.models + (descriptor.id to install)) }
-                        if (install is ModelInstallState.Installed ||
-                            install is ModelInstallState.NotInstalled ||
-                            install is ModelInstallState.Failed
-                        ) {
-                            recomputeReadiness()
-                        }
-                    }
-                }
-            }
+            // 订阅所有模型安装状态（内置目录 + 自定义 URL 导入模型）
+            allModels().forEach { descriptor -> observeModelState(descriptor) }
 
             // 订阅会话编排器状态
             scope.launch {
@@ -204,7 +202,7 @@ class AppController(
         }
         scope.launch {
             profile = runCatching { services.deviceProfileProvider.snapshot() }.getOrDefault(profile)
-            runCatching { modelStore.refresh() }
+            runCatching { modelStore.refresh(allModels()) }
             _state.update { it.copy(deviceProfile = profile) }
             recomputeReadiness()
         }
@@ -229,18 +227,28 @@ class AppController(
 
     private fun recomputeReadiness() {
         val s = _state.value
-        val asr = MemoryPolicy.recommendedAsrModel(profile, settings.asrQuantization)
+        val installed: (ModelDescriptor) -> Boolean = { model -> modelStore.installedPath(model) != null }
+
+        // 显式「选用」的自定义 / 内置模型优先；未安装或内存不足时回退到自动选择。
+        val asr = resolveSelectedModel(settings.selectedAsrModelId, ModelFamily.ASR, installed)
+            ?: MemoryPolicy.resolveAsrModel(profile, settings.asrQuantization, installed)
+        val asrInstalled = installed(asr)
+
         val preferredMt = MemoryPolicy.recommendedTranslationModel(profile, settings.translationPreference)
         // 以「实际安装可用」为准：11GB 平板 AUTO 推荐 7B，但仅装 1.8B 时应回退到 1.8B 并可用。
         // 只有一个已安装且内存可承载的翻译模型时才显示「未安装」。
-        val effectiveMt = MemoryPolicy.resolveTranslationModel(profile, settings.translationPreference) { model ->
-            modelStore.installedPath(model) != null
-        }
+        val effectiveMt = resolveSelectedModel(settings.selectedTranslationModelId, ModelFamily.MT, installed)
+            ?: MemoryPolicy.resolveTranslationModel(profile, settings.translationPreference, installed)
         val mt = effectiveMt ?: preferredMt
         val mtInstalled = effectiveMt != null
-        val asrInstalled = modelStore.installedPath(asr) != null
-        val correction = ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M
-        val correctionInstalled = modelStore.installedPath(correction) != null
+
+        val correction = resolveSelectedModel(
+            settings.selectedCorrectionModelId,
+            ModelFamily.CORRECTION,
+            installed,
+        ) ?: ModelCatalog.CORRECTION_QWEN38_4B_Q4_K_M
+        val correctionInstalled = installed(correction)
+
         val canCoReside = MemoryPolicy.canCoReside(profile, mt)
         val engineMode = when {
             !mtInstalled -> EngineMode.ASR_ONLY
@@ -262,6 +270,57 @@ class AppController(
                 MemoryPolicy.canRunCorrection(profile, correction),
         )
         _state.update { it.copy(readiness = readiness) }
+    }
+
+    /** 全部已知模型：内置目录 + 用户通过 URL 导入的自定义模型。 */
+    private fun allModels(): List<ModelDescriptor> = ModelCatalog.all + customModels
+
+    private fun descriptorById(id: String): ModelDescriptor? =
+        customModels.firstOrNull { it.id == id } ?: ModelCatalog.byId(id)
+
+    /** 解析显式选用的模型：必须属于对应槽位、已安装且设备内存档位可承载，否则返回 null 回退。 */
+    private fun resolveSelectedModel(
+        selectedId: String?,
+        family: ModelFamily,
+        installed: (ModelDescriptor) -> Boolean,
+    ): ModelDescriptor? {
+        if (selectedId == null) return null
+        val model = allModels().firstOrNull { it.id == selectedId && it.family == family } ?: return null
+        if (model.minRamMb > profile.totalRamMb) return null
+        if (!installed(model)) return null
+        return model
+    }
+
+    /** 订阅单个模型的安装状态流（幂等）。 */
+    private fun observeModelState(descriptor: ModelDescriptor) {
+        if (!observedModelIds.add(descriptor.id)) return
+        scope.launch {
+            modelStore.observeState(descriptor.id).collect { install ->
+                _state.update { s -> s.copy(models = s.models + (descriptor.id to install)) }
+                if (install is ModelInstallState.Installed ||
+                    install is ModelInstallState.NotInstalled ||
+                    install is ModelInstallState.Failed
+                ) {
+                    recomputeReadiness()
+                }
+            }
+        }
+    }
+
+    /** 自定义模型下载完成后回填真实体积与内存档位，让概览与卡片估算准确。 */
+    private fun backfillCustomModelSize(descriptor: ModelDescriptor) {
+        if (!descriptor.custom) return
+        val size = modelStore.installedSize(descriptor) ?: return
+        if (size <= 0L) return
+        val (minRam, estimated) = ModelCatalog.estimateRamMbFor(size)
+        val updated = descriptor.copy(
+            sizeBytes = size,
+            minRamMb = minRam,
+            estimatedRamMb = estimated,
+        )
+        customModels = customModels.map { if (it.id == descriptor.id) updated else it }
+        _state.update { it.copy(customModels = customModels) }
+        persistSettings(settings.copy(customModels = customModels))
     }
 
     private fun persistSettings(newSettings: AppSettings) {
@@ -1047,7 +1106,8 @@ class AppController(
     }
 
     override fun updateAsrQuantization(quantization: String) {
-        persistSettings(settings.copy(asrQuantization = quantization))
+        // 显式切换量化档时清掉卡片上的「选用」覆盖，避免设置页选项被旧选用静默忽略
+        persistSettings(settings.copy(asrQuantization = quantization, selectedAsrModelId = null))
         recomputeReadiness()
         val effective = _state.value.readiness.asr
         if (effective != null && effective.quantization != quantization) {
@@ -1056,7 +1116,7 @@ class AppController(
     }
 
     override fun updateTranslationPreference(preference: TranslationModelPreference) {
-        persistSettings(settings.copy(translationPreference = preference))
+        persistSettings(settings.copy(translationPreference = preference, selectedTranslationModelId = null))
         recomputeReadiness()
         val effective = _state.value.readiness.translation
         if (preference == TranslationModelPreference.MT_7B && effective != null &&
@@ -1092,17 +1152,20 @@ class AppController(
 
     override fun refreshModels() {
         scope.launch {
-            runCatching { modelStore.refresh() }
+            runCatching { modelStore.refresh(allModels()) }
             recomputeReadiness()
             showToast("模型列表已刷新")
         }
     }
 
     override fun downloadModel(modelId: String) {
-        val descriptor = ModelCatalog.byId(modelId) ?: return
+        val descriptor = descriptorById(modelId) ?: return
         scope.launch {
             showToast("开始下载 ${descriptor.displayName}")
             val result = runCatching { modelStore.download(descriptor) }.getOrElse { Result.failure(it) }
+            if (result.isSuccess) {
+                backfillCustomModelSize(descriptor)
+            }
             recomputeReadiness()
             if (result.isSuccess) {
                 showToast("${descriptor.displayName} 下载完成")
@@ -1118,7 +1181,7 @@ class AppController(
     }
 
     override fun cancelDownload(modelId: String) {
-        val descriptor = ModelCatalog.byId(modelId) ?: return
+        val descriptor = descriptorById(modelId) ?: return
         scope.launch {
             runCatching { modelStore.cancelDownload(descriptor) }
             recomputeReadiness()
@@ -1127,7 +1190,7 @@ class AppController(
     }
 
     override fun verifyModel(modelId: String) {
-        val descriptor = ModelCatalog.byId(modelId) ?: return
+        val descriptor = descriptorById(modelId) ?: return
         scope.launch {
             showToast("正在校验 ${descriptor.displayName} …")
             val ok = runCatching { modelStore.verify(descriptor) }.getOrDefault(false)
@@ -1137,16 +1200,17 @@ class AppController(
     }
 
     override fun deleteModel(modelId: String) {
-        val descriptor = ModelCatalog.byId(modelId) ?: return
+        val descriptor = descriptorById(modelId) ?: return
         scope.launch {
             runCatching { modelStore.delete(descriptor) }
+            if (descriptor.custom) removeCustomModel(modelId)
             recomputeReadiness()
             showToast("已删除 ${descriptor.displayName}")
         }
     }
 
     override fun importModel(modelId: String, sourcePath: String) {
-        val descriptor = ModelCatalog.byId(modelId) ?: return
+        val descriptor = descriptorById(modelId) ?: return
         val trimmed = sourcePath.trim()
         if (trimmed.isEmpty()) {
             showToast("请输入模型文件的绝对路径")
@@ -1155,6 +1219,9 @@ class AppController(
         scope.launch {
             showToast("正在导入 ${descriptor.displayName} …")
             val result = runCatching { modelStore.importFromPath(descriptor, trimmed) }.getOrElse { Result.failure(it) }
+            if (result.isSuccess) {
+                backfillCustomModelSize(descriptor)
+            }
             recomputeReadiness()
             if (result.isSuccess) {
                 showToast("${descriptor.displayName} 导入成功")
@@ -1162,6 +1229,176 @@ class AppController(
                 showToast("导入失败：${result.exceptionOrNull()?.message ?: "未知错误"}")
             }
         }
+    }
+
+    override fun importModelFromUrl(
+        url: String,
+        family: ModelFamily,
+        displayName: String?,
+        sha256: String?,
+    ) {
+        val trimmedUrl = url.trim()
+        if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
+            !trimmedUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            showToast("请输入以 http:// 或 https:// 开头的下载地址")
+            return
+        }
+        val fileName = ModelCatalog.deriveGgufFileName(trimmedUrl)
+        if (fileName == null) {
+            showToast("仅支持 .gguf 模型文件地址（文件名需以 .gguf 结尾）")
+            return
+        }
+        val descriptor = registerCustomModel(
+            family = family,
+            displayName = displayName,
+            fileName = fileName,
+            sha256 = sha256,
+            downloadUrl = trimmedUrl,
+            sourceLabel = "通过 URL 导入",
+        ) ?: return
+        downloadModel(descriptor.id)
+    }
+
+    override fun pickAndImportLocalModel(
+        family: ModelFamily,
+        displayName: String?,
+        sha256: String?,
+    ) {
+        val started = services.modelFilePicker.pickGguf { picked ->
+            if (picked == null) {
+                showToast("未选择模型文件")
+                return@pickGguf
+            }
+            importPickedLocalModel(picked, family, displayName, sha256)
+        }
+        if (!started) showToast("无法打开系统文件选择器")
+    }
+
+    /** 本地文件选择完成 → 校验名称/哈希 → 注册到对应槽位 → 流式复制导入。 */
+    private fun importPickedLocalModel(
+        picked: PickedModelFile,
+        family: ModelFamily,
+        displayName: String?,
+        sha256: String?,
+    ) {
+        val rawName = picked.displayName.trim().substringAfterLast('/').substringAfterLast('\\')
+        val fileName = rawName.map { ch ->
+            if (ch in "\\/:*?\"<>|" || ch.code < 0x20) '_' else ch
+        }.joinToString("")
+        if (!fileName.endsWith(".gguf", ignoreCase = true)) {
+            showToast("仅支持 .gguf 模型文件")
+            return
+        }
+        val descriptor = registerCustomModel(
+            family = family,
+            displayName = displayName,
+            fileName = fileName,
+            sha256 = sha256,
+            downloadUrl = "",
+            sourceLabel = "本地文件导入",
+        ) ?: return
+        scope.launch {
+            showToast("正在导入 ${descriptor.displayName} …")
+            val result = runCatching { modelStore.importFromPath(descriptor, picked.uri) }
+                .getOrElse { Result.failure(it) }
+            if (result.isSuccess) {
+                backfillCustomModelSize(descriptor)
+                recomputeReadiness()
+                showToast("${descriptor.displayName} 导入成功")
+            } else {
+                // 本地导入失败：撤销刚注册的条目，避免留下无下载地址的失效卡片
+                removeCustomModel(descriptor.id)
+                recomputeReadiness()
+                showToast("导入失败：${result.exceptionOrNull()?.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    /**
+     * 校验并注册一个自定义模型（URL 导入与本地导入共用）。
+     * 校验失败时 toast 提示并返回 null。
+     */
+    private fun registerCustomModel(
+        family: ModelFamily,
+        displayName: String?,
+        fileName: String,
+        sha256: String?,
+        downloadUrl: String,
+        sourceLabel: String,
+    ): ModelDescriptor? {
+        val sha = sha256?.trim().orEmpty()
+        if (sha.isNotEmpty() && (sha.length != 64 || sha.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' })) {
+            showToast("SHA-256 应为 64 位十六进制字符串")
+            return null
+        }
+        val conflict = allModels().firstOrNull { it.fileName.equals(fileName, ignoreCase = true) }
+        if (conflict != null) {
+            showToast("同名模型文件已存在：${conflict.displayName}")
+            return null
+        }
+        val familyLabel = when (family) {
+            ModelFamily.ASR -> "语音转写"
+            ModelFamily.MT -> "本地翻译"
+            ModelFamily.CORRECTION -> "会议订正"
+        }
+        val baseName = if (fileName.endsWith(".gguf", ignoreCase = true)) fileName.dropLast(5) else fileName
+        val (minRam, estimated) = ModelCatalog.defaultRamMbFor(family)
+        val descriptor = ModelDescriptor(
+            id = "custom-${family.name.lowercase()}-${services.clock()}",
+            family = family,
+            displayName = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: baseName,
+            fileName = fileName,
+            quantization = ModelCatalog.deriveQuantization(fileName),
+            sizeBytes = 0L,
+            sha256 = sha,
+            downloadUrl = downloadUrl,
+            mirrorUrl = null,
+            minRamMb = minRam,
+            estimatedRamMb = estimated,
+            notes = "$sourceLabel · ${familyLabel}槽位" +
+                if (sha.isNotEmpty()) " · 已填写 SHA-256" else " · 未校验哈希",
+            custom = true,
+        )
+        customModels = customModels + descriptor
+        persistSettings(settings.copy(customModels = customModels))
+        _state.update { it.copy(customModels = customModels) }
+        observeModelState(descriptor)
+        recomputeReadiness()
+        return descriptor
+    }
+
+    /** 移除自定义模型注册（并清理指向它的选用记录）。 */
+    private fun removeCustomModel(modelId: String) {
+        customModels = customModels.filterNot { it.id == modelId }
+        val next = settings.copy(
+            customModels = customModels,
+            selectedAsrModelId = settings.selectedAsrModelId?.takeIf { it != modelId },
+            selectedTranslationModelId = settings.selectedTranslationModelId?.takeIf { it != modelId },
+            selectedCorrectionModelId = settings.selectedCorrectionModelId?.takeIf { it != modelId },
+        )
+        persistSettings(next)
+        _state.update { it.copy(customModels = customModels) }
+    }
+
+    override fun selectModel(modelId: String) {
+        val model = allModels().firstOrNull { it.id == modelId } ?: return
+        if (modelStore.installedPath(model) == null) {
+            showToast("请先下载或导入该模型")
+            return
+        }
+        if (model.minRamMb > profile.totalRamMb) {
+            showToast("设备内存不足，无法选用（建议 ≥ ${model.minRamMb / 1024} GB 内存）")
+            return
+        }
+        val next = when (model.family) {
+            ModelFamily.ASR -> settings.copy(selectedAsrModelId = model.id)
+            ModelFamily.MT -> settings.copy(selectedTranslationModelId = model.id)
+            ModelFamily.CORRECTION -> settings.copy(selectedCorrectionModelId = model.id)
+        }
+        persistSettings(next)
+        recomputeReadiness()
+        showToast("已选用 ${model.displayName}")
     }
 
     // ---------------------------------------------------------------------

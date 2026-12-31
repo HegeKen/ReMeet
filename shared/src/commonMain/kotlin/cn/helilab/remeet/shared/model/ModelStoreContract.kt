@@ -1,23 +1,33 @@
 package cn.helilab.remeet.shared.model
 
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 
+@Serializable
 enum class ModelFamily { ASR, MT, CORRECTION }
 
-/** 目录中的一个可下载模型。 */
+/**
+ * 目录中的一个可下载模型（内置目录或用户通过 URL 导入的自定义模型）。
+ *
+ * 自定义模型（[custom] = true）在导入时确定 [family]（语音 / 翻译 / 订正槽位），
+ * 持久化到设置中；[sizeBytes] = 0 表示导入时未知大小（下载完成后回填），
+ * [sha256] 为空表示不强制校验哈希。
+ */
+@Serializable
 data class ModelDescriptor(
     val id: String,
     val family: ModelFamily,
     val displayName: String,
     val fileName: String,
-    val quantization: String,
-    val sizeBytes: Long,
-    val sha256: String,
-    val downloadUrl: String,
-    val mirrorUrl: String?,
-    val minRamMb: Int,
-    val estimatedRamMb: Int,
-    val notes: String,
+    val quantization: String = "",
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val downloadUrl: String = "",
+    val mirrorUrl: String? = null,
+    val minRamMb: Int = 4096,
+    val estimatedRamMb: Int = 2048,
+    val notes: String = "",
+    val custom: Boolean = false,
 )
 
 sealed interface ModelInstallState {
@@ -175,6 +185,45 @@ object ModelCatalog {
 
     fun asrByQuantization(quantization: String): ModelDescriptor =
         asrModels.firstOrNull { it.quantization == quantization } ?: ASR_Q4_K_M
+
+    /**
+     * 从下载地址推导 GGUF 文件名：取 URL 路径最后一段（去掉 query / fragment），
+     * 仅接受 `.gguf` 结尾；不合法返回 null。
+     */
+    fun deriveGgufFileName(url: String): String? {
+        val path = url.trim().substringBefore('#').substringBefore('?')
+        val raw = path.substringAfterLast('/').trim()
+        if (raw.isEmpty()) return null
+        val sanitized = raw.map { ch ->
+            if (ch in "\\/:*?\"<>|" || ch.code < 0x20) '_' else ch
+        }.joinToString("")
+        if (!sanitized.endsWith(".gguf", ignoreCase = true)) return null
+        return sanitized
+    }
+
+    /** 从文件名推断量化档（如 Q4_K_M / Q8_0 / IQ4_XS），无法识别时返回「自定义」。 */
+    fun deriveQuantization(fileName: String): String {
+        val match = Regex(
+            "(?i)(IQ\\d+_[A-Z0-9_]+|Q\\d+_[A-Z0-9_]+|BF16|F16|F32)",
+        ).find(fileName) ?: return "自定义"
+        return match.value.uppercase()
+    }
+
+    /** 自定义模型的默认内存档位（下载完成前未知体积：按家族经验值；完成后按体积回填）。 */
+    fun defaultRamMbFor(family: ModelFamily): Pair<Int, Int> = when (family) {
+        ModelFamily.ASR -> 4096 to 2000
+        ModelFamily.MT -> 4096 to 2000
+        ModelFamily.CORRECTION -> 8192 to 3200
+    }
+
+    /** 按实际 GGUF 体积估算内存档位：预计占用 ≈ 权重 × 1.2，建议内存 = 预计占用 + 应用基线。 */
+    fun estimateRamMbFor(sizeBytes: Long): Pair<Int, Int> {
+        if (sizeBytes <= 0L) return 4096 to 2000
+        val sizeMb = sizeBytes / (1024L * 1024L)
+        val estimated = (sizeMb * 12L / 10L).toInt().coerceAtLeast(512)
+        val minRam = (estimated + 768).coerceAtLeast(2048)
+        return minRam to estimated
+    }
 }
 
 /** 模型文件管理抽象：下载（断点续传）、SHA-256 校验、侧载导入、删除。 */
@@ -184,10 +233,13 @@ interface ModelStore {
     fun observeState(modelId: String): StateFlow<ModelInstallState>
 
     /** 重新扫描磁盘并更新所有模型状态（App 启动 / 返回前台时调用）。 */
-    suspend fun refresh()
+    suspend fun refresh(models: List<ModelDescriptor> = ModelCatalog.all)
 
     /** 仅当文件已安装且通过校验时返回其绝对路径。 */
     fun installedPath(model: ModelDescriptor): String?
+
+    /** 已安装文件的真实体积（字节）；未安装返回 null。 */
+    fun installedSize(model: ModelDescriptor): Long?
 
     fun installedDescriptors(): List<ModelDescriptor>
 

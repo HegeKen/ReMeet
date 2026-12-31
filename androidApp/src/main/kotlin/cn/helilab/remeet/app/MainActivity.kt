@@ -76,6 +76,17 @@ class MainActivity : ComponentActivity() {
         AppGraph.audioImportService.onActivityResult(uri)
     }
 
+    /**
+     * SAF 本地模型文件选择（ACTION_OPEN_DOCUMENT）：模型页「通用导入 → 本地文件」使用。
+     * 返回的 content:// URI 交给 AndroidModelStore 流式复制到模型目录。
+     */
+    private val pickModelFileLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uri = if (result.resultCode == android.app.Activity.RESULT_OK) result.data?.data else null
+        AppGraph.modelFilePicker.onActivityResult(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -86,6 +97,7 @@ class MainActivity : ComponentActivity() {
         // 把 ActivityResultLauncher 注入共享层服务（SAF 另存为 / 音频选择）。
         AppGraph.documentExportService.attachLauncher { intent -> createDocumentLauncher.launch(intent) }
         AppGraph.audioImportService.attachLauncher { intent -> openDocumentLauncher.launch(intent) }
+        AppGraph.modelFilePicker.attachLauncher { intent -> pickModelFileLauncher.launch(intent) }
 
         requestRequiredPermissionsIfNeeded()
 
@@ -121,6 +133,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         runCatching { AppGraph.documentExportService.detachLauncher() }
         runCatching { AppGraph.audioImportService.detachLauncher() }
+        runCatching { AppGraph.modelFilePicker.detachLauncher() }
         super.onDestroy()
     }
 

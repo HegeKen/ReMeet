@@ -1,6 +1,7 @@
 package cn.helilab.remeet.shared.domain
 
 import cn.helilab.remeet.shared.model.ModelDescriptor
+import cn.helilab.remeet.shared.model.ModelFamily
 import cn.helilab.remeet.shared.model.ModelInstallState
 import cn.helilab.remeet.shared.platform.AudioPlaybackState
 import cn.helilab.remeet.shared.platform.NativeLibraryInfo
@@ -51,6 +52,8 @@ data class AppUiState(
     val sessions: List<MeetingSession> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val models: Map<String, ModelInstallState> = emptyMap(),
+    /** 用户通过 URL 导入的自定义模型（与 [models] 一样按 id 跟踪安装状态）。 */
+    val customModels: List<ModelDescriptor> = emptyList(),
     val deviceProfile: DeviceProfile = DeviceProfile(totalRamMb = 0, availRamMb = 0),
     val readiness: ModelReadiness = ModelReadiness(),
     val selectedSessionId: String? = null,
@@ -149,6 +152,33 @@ interface AppActions {
     fun verifyModel(modelId: String)
     fun deleteModel(modelId: String)
     fun importModel(modelId: String, sourcePath: String)
+    /**
+     * 通过 URL 导入其它 GGUF 大模型：下载到应用模型目录，并按 [family] 加入对应槽位
+     * （语音转写 / 本地翻译 / 会议订正）供「选用」。
+     * @param displayName 页面展示名（为空则取文件名）
+     * @param sha256 可选的 SHA-256（为空则不做哈希校验）
+     */
+    fun importModelFromUrl(
+        url: String,
+        family: ModelFamily,
+        displayName: String? = null,
+        sha256: String? = null,
+    )
+
+    /**
+     * 通用导入（本地文件）：弹出系统文件选择器挑选 `.gguf` 文件，复制到应用模型目录并按
+     * [family] 加入对应槽位供「选用」。
+     * @param displayName 页面展示名（为空则取文件名）
+     * @param sha256 可选的 SHA-256（为空则不做哈希校验）
+     */
+    fun pickAndImportLocalModel(
+        family: ModelFamily,
+        displayName: String? = null,
+        sha256: String? = null,
+    )
+
+    /** 选用某个已安装的模型（内置或自定义）作为其所属槽位当前使用的模型。 */
+    fun selectModel(modelId: String)
 
     // ---- 历史 ----
     fun deleteSession(sessionId: String)

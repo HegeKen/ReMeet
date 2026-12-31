@@ -54,8 +54,8 @@ scripts/upload_release_secrets.sh                          # 或指定 owner/rep
 2. 打 tag 并推送（版本号取自 tag，`versionCode` 自动使用 Actions run number 递增）：
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 3. GitHub Actions `Release` 工作流自动执行：单测 → `assembleRelease` → `apksigner verify` → 生成 SHA-256 → 创建 GitHub Release（附带 `androidApp-release.apk` 与 `.sha256`），并上传 `mapping.txt` 作为 Artifact 保留 90 天（用于还原崩溃堆栈）。
@@ -63,8 +63,8 @@ git push origin v1.1.0
 
 ### 版本号规则
 
-- `versionName`：`-Premeet.versionName=1.1.0`，CI 从 tag `vX.Y.Z` 推导；本地默认 `1.1.0`。
-- `versionCode`：`-Premeet.versionCode=N`，CI 使用 `github.run_number`；本地默认 `2`。**每次上架必须严格递增**，否则酷安/系统不允许覆盖安装。
+- `versionName`：`-Premeet.versionName=1.2.0`，CI 从 tag `vX.Y.Z` 推导；本地默认 `1.2.0`。
+- `versionCode`：`-Premeet.versionCode=N`，CI 使用 `github.run_number`；本地默认 `3`。**每次上架必须严格递增**，否则酷安/系统不允许覆盖安装。
 
 ### 本地构建 release APK
 

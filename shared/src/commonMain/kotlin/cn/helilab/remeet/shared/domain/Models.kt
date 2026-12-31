@@ -1,5 +1,6 @@
 package cn.helilab.remeet.shared.domain
 
+import cn.helilab.remeet.shared.model.ModelDescriptor
 import kotlinx.serialization.Serializable
 
 /** 单条转写结果的翻译状态。 */
@@ -129,6 +130,12 @@ data class AppSettings(
     val correctionEnabled: Boolean = true,
     /** 会议期间同时把采集到的 PCM 落盘为 WAV，供结束后导出录音。 */
     val keepAudioRecording: Boolean = true,
+    /** 用户通过 URL 导入的自定义模型（按 [ModelDescriptor.family] 归属到对应槽位）。 */
+    val customModels: List<ModelDescriptor> = emptyList(),
+    /** 显式选用的模型 id（为空表示按设备内存 / 偏好自动选择）。 */
+    val selectedAsrModelId: String? = null,
+    val selectedTranslationModelId: String? = null,
+    val selectedCorrectionModelId: String? = null,
 )
 
 /** 翻译目标语言（Hy-MT3 提示词使用英文语言名）。 */

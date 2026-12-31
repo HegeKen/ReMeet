@@ -156,10 +156,32 @@ object MemoryPolicy {
         useFlashAttention = true,
     )
 
-    /** 设备是否有足够内存加载订正模型（4B Q4 权重 ≈ 2.8 GB + KV cache + 基线）。 */
-    fun canRunCorrection(profile: DeviceProfile, correction: ModelDescriptor): Boolean {
-        val requiredMb = correction.estimatedRamMb + APP_BASELINE_MB + 512
-        return profile.totalRamMb >= correction.minRamMb && profile.availRamMb >= requiredMb
+    /**
+     * 设备内存档位是否可承载订正模型。
+     *
+     * 以总内存档位（`minRamMb`）为准，不用瞬时可用内存：订正模型在会议结束、ASR/MT 释放后
+     * 独占加载，权重通过 mmap 映射（页缓存可回收），系统瞬时 `availMem` 偏低（如 MIUI / 后台
+     * 缓存）不应把已安装的订正模型误判为「未就绪」。真正加载失败时由调用方兜底为 FAILED。
+     */
+    fun canRunCorrection(profile: DeviceProfile, correction: ModelDescriptor): Boolean =
+        profile.totalRamMb >= correction.minRamMb
+
+    /**
+     * 实际使用的语音模型：优先「偏好 + 内存推荐」的量化档，其次回退到任何已安装且
+     * 内存可承载的语音模型（按体积从小到大），避免只装了其它量化档时被误判为未安装。
+     */
+    fun resolveAsrModel(
+        profile: DeviceProfile,
+        preferredQuantization: String,
+        isInstalled: (ModelDescriptor) -> Boolean,
+    ): ModelDescriptor {
+        val preferred = recommendedAsrModel(profile, preferredQuantization)
+        if (isInstalled(preferred)) return preferred
+        return ModelCatalog.asrModels
+            .filter { it.id != preferred.id && it.minRamMb <= profile.totalRamMb }
+            .sortedBy { it.sizeBytes }
+            .firstOrNull { isInstalled(it) }
+            ?: preferred
     }
 
     /** 会议模式说明：供 UI 展示当前部署形态。 */
